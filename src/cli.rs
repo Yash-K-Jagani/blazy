@@ -12,6 +12,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
+    /// Emit newline-delimited JSON progress events (ideal for streaming AI agents)
+    #[arg(long, global = true)]
+    pub ndjson: bool,
+
     /// Skip interactive confirmation prompts
     #[arg(short = 'y', long, global = true)]
     pub yes: bool,
@@ -100,6 +104,64 @@ pub enum Commands {
         /// Restrict listing to specific comma-separated providers
         #[arg(long, value_delimiter = ',')]
         r#in: Vec<ProviderId>,
+    },
+
+    /// Create a starter blazy.toml manifest in the current directory
+    Init {
+        /// Path to the manifest file
+        #[arg(long, default_value = "blazy.toml")]
+        file: String,
+
+        /// Overwrite an existing manifest file
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Export currently installed packages into a blazy.toml manifest
+    Export {
+        /// Path to write the exported manifest
+        #[arg(long, default_value = "blazy.toml")]
+        file: String,
+
+        /// Restrict export to specific comma-separated providers
+        #[arg(long, value_delimiter = ',')]
+        r#in: Vec<ProviderId>,
+
+        /// Overwrite an existing manifest file
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Sync missing packages declared in blazy.toml
+    Sync {
+        /// Path to the manifest file
+        #[arg(long, default_value = "blazy.toml")]
+        file: String,
+
+        /// Show what would be installed without modifying the system
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Show recent package actions recorded in the audit log
+    History {
+        /// Maximum number of entries to display
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+
+    /// Undo the most recent successful add or remove action
+    Undo {
+        /// Show the rollback plan without executing it
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// Output a ready-to-use SKILL.md for AI coding agents
+    Skill {
+        /// Optional file path to write SKILL.md to (prints to stdout if omitted)
+        #[arg(long)]
+        out: Option<String>,
     },
 
     /// Start the Model Context Protocol (MCP) stdio server for AI agents

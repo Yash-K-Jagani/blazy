@@ -1,5 +1,7 @@
 mod cli;
 mod config;
+mod history;
+mod manifest;
 mod mcp;
 mod model;
 mod output;
@@ -7,10 +9,11 @@ mod providers;
 
 use crate::cli::{Cli, Commands};
 use crate::config::BlazyConfig;
+use crate::manifest::Manifest;
 use crate::model::{ActionKind, ProviderId};
 use crate::output::{
-    print_doctor_human, print_json_err, print_json_ok, print_list_human, print_plan_human,
-    print_result_human, print_search_human, stdin_is_tty,
+    print_doctor_human, print_json_err, print_json_ok, print_list_human, print_ndjson_event,
+    print_plan_human, print_result_human, print_search_human, stdin_is_tty,
 };
 use crate::providers::ProviderRegistry;
 use clap::Parser;
@@ -60,6 +63,152 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        Commands::Init { file, force } => {
+            let path = std::path::Path::new(&file);
+            if path.exists() && !force {
+                let msg = format!("manifest '{}' already exists (pass --force to overwrite)", path.display());
+                emit_error(cli.json, "MANIFEST_EXISTS", &msg, None);
+                return ExitCode::FAILURE;
+            }
+            let starter = Manifest::starter();
+            match starter.save(path) {
+                Ok(()) => {
+                    if cli.json {
+                        print_json_ok(serde_json::json!({ "file": file, "manifest": starter }), config_warnings);
+                    } else {
+                        println!("Created starter manifest at {file}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    emit_error(cli.json, "MANIFEST_WRITE_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::Export { file, r#in, force } => {
+            let path = std::path::Path::new(&file);
+            if path.exists() && !force {
+                let msg = format!("manifest '{}' already exists (pass --force to overwrite)", path.display());
+                emit_error(cli.json, "MANIFEST_EXISTS", &msg, None);
+                return ExitCode::FAILURE;
+            }
+            let (installed, mut warnings) = registry.list_all(&r#in, &config).await;
+            warnings.extend(config_warnings);
+            let manifest = Manifest::from_installed(&installed);
+            match manifest.save(path) {
+                Ok(()) => {
+                    if cli.json {
+                        print_json_ok(serde_json::json!({ "file": file, "exported_count": installed.len() }), warnings);
+                    } else {
+                        println!("Exported {} installed packages to {file}", installed.len());
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    emit_error(cli.json, "MANIFEST_WRITE_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::Sync { file, dry_run } => {
+            run_sync(
+                &file,
+                dry_run,
+                cli.json,
+                cli.yes,
+                cli.allow_elevation,
+                &config,
+                config_warnings,
+                &registry,
+            )
+            .await
+        }
+        Commands::History { limit } => {
+            let path = history::default_history_path();
+            match history::read_entries_from(&path, limit) {
+                Ok(entries) => {
+                    if cli.json {
+                        print_json_ok(entries, config_warnings);
+                    } else if entries.is_empty() {
+                        println!("No history recorded yet ({}).", path.display());
+                    } else {
+                        println!("{:<8} {:<9} {:<24} {:<8} {}", "ACTION", "PROVIDER", "TARGET", "STATUS", "DURATION");
+                        println!("{}", "-".repeat(66));
+                        for e in entries {
+                            let status = if e.success { "ok" } else { "failed" };
+                            println!(
+                                "{:<8} {:<9} {:<24} {:<8} {}ms",
+                                e.action.to_string(),
+                                e.provider.as_str(),
+                                e.target,
+                                status,
+                                e.duration_ms
+                            );
+                        }
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    emit_error(cli.json, "HISTORY_READ_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::Undo { dry_run } => {
+            let path = history::default_history_path();
+            let entries = match history::read_entries_from(&path, 50) {
+                Ok(e) => e,
+                Err(err) => {
+                    emit_error(cli.json, "HISTORY_READ_FAILED", &err, None);
+                    return ExitCode::FAILURE;
+                }
+            };
+            let Some(last) = entries.into_iter().find(|e| e.success) else {
+                emit_error(cli.json, "NOTHING_TO_UNDO", "no successful action found in history", None);
+                return ExitCode::FAILURE;
+            };
+            let (inv_action, inv_target, inv_provider) = match last.inverse() {
+                Ok(v) => v,
+                Err(err) => {
+                    emit_error(cli.json, "UNDO_NOT_SUPPORTED", &err, None);
+                    return ExitCode::FAILURE;
+                }
+            };
+            run_mutating_action(
+                inv_action,
+                &inv_target,
+                Some(inv_provider),
+                dry_run,
+                cli.json,
+                cli.ndjson,
+                cli.yes,
+                cli.allow_elevation,
+                &config,
+                config_warnings,
+                &registry,
+            )
+            .await
+        }
+        Commands::Skill { out } => {
+            let skill_md = agent_skill_markdown();
+            if let Some(path) = out {
+                if let Err(err) = std::fs::write(&path, skill_md) {
+                    emit_error(cli.json, "SKILL_WRITE_FAILED", &err.to_string(), None);
+                    return ExitCode::FAILURE;
+                }
+                if cli.json {
+                    print_json_ok(serde_json::json!({ "file": path }), config_warnings);
+                } else {
+                    println!("Wrote AI agent skill to {path}");
+                }
+            } else if cli.json {
+                print_json_ok(serde_json::json!({ "skill": skill_md }), config_warnings);
+            } else {
+                print!("{skill_md}");
+            }
+            ExitCode::SUCCESS
+        }
         Commands::Plan {
             action,
             target,
@@ -95,6 +244,7 @@ async fn main() -> ExitCode {
                 provider,
                 dry_run,
                 cli.json,
+                cli.ndjson,
                 cli.yes,
                 cli.allow_elevation,
                 &config,
@@ -114,6 +264,7 @@ async fn main() -> ExitCode {
                 provider,
                 dry_run,
                 cli.json,
+                cli.ndjson,
                 cli.yes,
                 cli.allow_elevation,
                 &config,
@@ -134,6 +285,7 @@ async fn main() -> ExitCode {
                 provider,
                 dry_run,
                 cli.json,
+                cli.ndjson,
                 cli.yes,
                 cli.allow_elevation,
                 &config,
@@ -152,6 +304,7 @@ async fn run_mutating_action(
     provider: Option<ProviderId>,
     dry_run: bool,
     json: bool,
+    ndjson: bool,
     yes: bool,
     allow_elevation: bool,
     config: &BlazyConfig,
@@ -164,14 +317,20 @@ async fn run_mutating_action(
     {
         Ok(res) => res,
         Err(err) => {
-            emit_error(json, "RESOLUTION_FAILED", &err, suggest_remediation(&err));
+            if ndjson {
+                print_ndjson_event("error", serde_json::json!({ "code": "RESOLUTION_FAILED", "message": err }));
+            } else {
+                emit_error(json, "RESOLUTION_FAILED", &err, suggest_remediation(&err));
+            }
             return ExitCode::FAILURE;
         }
     };
     warnings.extend(config_warnings);
 
     if dry_run {
-        if json {
+        if ndjson {
+            print_ndjson_event("plan", &plan);
+        } else if json {
             print_json_ok(plan, warnings);
         } else {
             print_plan_human(&plan, &warnings);
@@ -179,7 +338,9 @@ async fn run_mutating_action(
         return ExitCode::SUCCESS;
     }
 
-    if !json && !yes && stdin_is_tty() {
+    if ndjson {
+        print_ndjson_event("plan", &plan);
+    } else if !json && !yes && stdin_is_tty() {
         print_plan_human(&plan, &warnings);
         if !confirm_prompt("\nProceed? [y/N]: ") {
             println!("Aborted.");
@@ -187,10 +348,22 @@ async fn run_mutating_action(
         }
     }
 
-    match registry.execute_plan(plan, config, allow_elevation).await {
+    let exec_res = if ndjson {
+        registry
+            .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
+                print_ndjson_event(stream, serde_json::json!({ "line": line }));
+            })
+            .await
+    } else {
+        registry.execute_plan(plan, config, allow_elevation).await
+    };
+
+    match exec_res {
         Ok(result) => {
             let ok = result.success;
-            if json {
+            if ndjson {
+                print_ndjson_event("result", &result);
+            } else if json {
                 if ok {
                     print_json_ok(result, warnings);
                 } else {
@@ -214,7 +387,11 @@ async fn run_mutating_action(
             }
         }
         Err(err) => {
-            emit_error(json, "POLICY_OR_EXEC_ERROR", &err, suggest_remediation(&err));
+            if ndjson {
+                print_ndjson_event("error", serde_json::json!({ "code": "POLICY_OR_EXEC_ERROR", "message": err }));
+            } else {
+                emit_error(json, "POLICY_OR_EXEC_ERROR", &err, suggest_remediation(&err));
+            }
             ExitCode::FAILURE
         }
     }
@@ -248,5 +425,148 @@ fn suggest_remediation(err: &str) -> Option<String> {
         Some("Run `blazy doctor` to see which package managers are available.".to_string())
     } else {
         None
+    }
+}
+
+fn agent_skill_markdown() -> &'static str {
+    r#"---
+name: blazy
+description: Use `blazy` as a unified, AI-safe meta-package manager across scoop, winget, choco, brew, apt, pacman, dnf, npm, pnpm, uv, pip, and cargo.
+---
+
+# Using `blazy`
+
+1. **Discover available managers first:**
+   ```bash
+   blazy --json doctor
+   ```
+2. **Search before installing:**
+   ```bash
+   blazy --json search <query>
+   ```
+3. **Plan before mutating (zero side effects):**
+   ```bash
+   blazy --json plan add <provider:package>
+   ```
+4. **Apply non-interactively (or stream progress with `--ndjson`):**
+   ```bash
+   blazy --json --yes add <provider:package>
+   blazy --ndjson --yes add <provider:package>
+   ```
+5. **Manifests & Rollback:**
+   - Sync a `blazy.toml` manifest: `blazy --json sync --dry-run` then `blazy --json --yes sync`
+   - Audit log & undo: `blazy --json history` / `blazy --json --yes undo`
+6. **MCP Server Mode:**
+   Start `blazy mcp` over stdio to expose `detect_providers`, `search_packages`, `list_installed`, `plan_action`, and `apply_plan`.
+"#
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_sync(
+    file: &str,
+    dry_run: bool,
+    json: bool,
+    yes: bool,
+    allow_elevation: bool,
+    config: &BlazyConfig,
+    config_warnings: Vec<String>,
+    registry: &ProviderRegistry,
+) -> ExitCode {
+    let manifest = match Manifest::load(std::path::Path::new(file)) {
+        Ok(m) => m,
+        Err(err) => {
+            emit_error(json, "MANIFEST_LOAD_FAILED", &err, Some("Run `blazy init` to create a starter blazy.toml.".to_string()));
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let (installed, mut warnings) = registry.list_all(&[], config).await;
+    warnings.extend(config_warnings);
+
+    let entries = match manifest.diff_against_installed(&installed) {
+        Ok(e) => e,
+        Err(err) => {
+            emit_error(json, "MANIFEST_INVALID", &err, None);
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let missing: Vec<_> = entries.iter().filter(|e| !e.already_installed).cloned().collect();
+    if missing.is_empty() {
+        if json {
+            print_json_ok(serde_json::json!({ "in_sync": true, "plans": [] }), warnings);
+        } else {
+            println!("All {} declared packages are already installed.", entries.len());
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let mut plans = Vec::new();
+    for entry in &missing {
+        match registry
+            .resolve_and_plan(ActionKind::Add, &entry.target, Some(entry.provider), config)
+            .await
+        {
+            Ok((plan, mut w)) => {
+                warnings.append(&mut w);
+                plans.push(plan);
+            }
+            Err(err) => {
+                emit_error(json, "SYNC_PLAN_FAILED", &err, suggest_remediation(&err));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    if dry_run {
+        if json {
+            print_json_ok(serde_json::json!({ "in_sync": false, "plans": plans }), warnings);
+        } else {
+            println!("Sync plan ({} packages to install):", plans.len());
+            for plan in &plans {
+                println!("  - {}:{} -> {}", plan.provider, plan.target, plan.command_line());
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if !json && !yes && stdin_is_tty() {
+        println!("Sync plan ({} packages to install):", plans.len());
+        for plan in &plans {
+            println!("  - {}:{} -> {}", plan.provider, plan.target, plan.command_line());
+        }
+        if !confirm_prompt("\nProceed with sync? [y/N]: ") {
+            println!("Aborted.");
+            return ExitCode::SUCCESS;
+        }
+    }
+
+    let mut results = Vec::new();
+    let mut all_ok = true;
+    for plan in plans {
+        match registry.execute_plan(plan, config, allow_elevation).await {
+            Ok(res) => {
+                if !res.success {
+                    all_ok = false;
+                }
+                if !json {
+                    print_result_human(&res);
+                }
+                results.push(res);
+            }
+            Err(err) => {
+                emit_error(json, "SYNC_EXEC_FAILED", &err, suggest_remediation(&err));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    if json {
+        print_json_ok(serde_json::json!({ "in_sync": all_ok, "results": results }), warnings);
+    }
+    if all_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

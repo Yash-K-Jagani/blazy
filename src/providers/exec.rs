@@ -113,3 +113,92 @@ pub fn first_non_empty_line(text: &str) -> Option<String> {
         .find(|line| !line.is_empty())
         .map(ToString::to_string)
 }
+
+pub async fn run_command_streaming<F>(
+    program: &str,
+    args: &[String],
+    timeout_secs: u64,
+    mut on_line: F,
+) -> Result<CommandOutput, String>
+where
+    F: FnMut(&'static str, &str),
+{
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let started = Instant::now();
+    let mut cmd = build_command(program, args);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("failed to spawn '{}': {e}", PathBuf::from(program).display()))?;
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let mut out_lines = stdout.map(|s| BufReader::new(s).lines());
+    let mut err_lines = stderr.map(|s| BufReader::new(s).lines());
+
+    let mut collected_out = String::new();
+    let mut collected_err = String::new();
+    let deadline = tokio::time::sleep(Duration::from_secs(timeout_secs));
+    tokio::pin!(deadline);
+
+    loop {
+        let out_done = out_lines.is_none();
+        let err_done = err_lines.is_none();
+        if out_done && err_done {
+            break;
+        }
+
+        tokio::select! {
+            _ = &mut deadline => {
+                let _ = child.kill().await;
+                return Err(format!("command '{program} {}' timed out after {timeout_secs}s", args.join(" ")));
+            }
+            res = async {
+                match out_lines.as_mut() {
+                    Some(r) => r.next_line().await,
+                    None => std::future::pending().await,
+                }
+            }, if out_lines.is_some() => {
+                match res {
+                    Ok(Some(line)) => {
+                        on_line("stdout", &line);
+                        collected_out.push_str(&line);
+                        collected_out.push('\n');
+                    }
+                    _ => out_lines = None,
+                }
+            }
+            res = async {
+                match err_lines.as_mut() {
+                    Some(r) => r.next_line().await,
+                    None => std::future::pending().await,
+                }
+            }, if err_lines.is_some() => {
+                match res {
+                    Ok(Some(line)) => {
+                        on_line("stderr", &line);
+                        collected_err.push_str(&line);
+                        collected_err.push('\n');
+                    }
+                    _ => err_lines = None,
+                }
+            }
+        }
+    }
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("failed waiting for '{program}': {e}"))?;
+
+    Ok(CommandOutput {
+        exit_code: status.code(),
+        stdout: collected_out,
+        stderr: collected_err,
+        duration_ms: started.elapsed().as_millis(),
+    })
+}

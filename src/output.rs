@@ -28,6 +28,18 @@ pub fn print_json_err(code: &str, message: &str, remediation: Option<String>) {
     );
 }
 
+pub fn print_ndjson_event<T: Serialize>(event: &str, payload: T) {
+    let line = serde_json::json!({
+        "schema_version": crate::model::SCHEMA_VERSION,
+        "event": event,
+        "data": payload
+    });
+    println!(
+        "{}",
+        serde_json::to_string(&line).expect("NDJSON serialization should not fail")
+    );
+}
+
 pub fn print_doctor_human(statuses: &[ProviderStatus], warnings: &[String]) {
     let color = stdout_is_tty();
     println!("blazy doctor — package manager environment\n");

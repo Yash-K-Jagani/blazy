@@ -4,6 +4,7 @@ pub mod exec;
 pub mod node;
 pub mod python;
 pub mod scoop;
+pub mod unix;
 pub mod winget;
 
 use crate::config::BlazyConfig;
@@ -13,10 +14,11 @@ use crate::model::{
 };
 use crate::providers::cargo_pm::CargoProvider;
 use crate::providers::choco::ChocoProvider;
-use crate::providers::exec::run_command;
+use crate::providers::exec::{run_command, run_command_streaming};
 use crate::providers::node::{NodeKind, NodeProvider};
 use crate::providers::python::{PythonKind, PythonProvider};
 use crate::providers::scoop::ScoopProvider;
+use crate::providers::unix::{UnixKind, UnixProvider};
 use crate::providers::winget::WingetProvider;
 use async_trait::async_trait;
 use std::sync::Arc;
@@ -61,6 +63,10 @@ impl ProviderRegistry {
                 Arc::new(ScoopProvider),
                 Arc::new(WingetProvider),
                 Arc::new(ChocoProvider),
+                Arc::new(UnixProvider { kind: UnixKind::Brew }),
+                Arc::new(UnixProvider { kind: UnixKind::Apt }),
+                Arc::new(UnixProvider { kind: UnixKind::Pacman }),
+                Arc::new(UnixProvider { kind: UnixKind::Dnf }),
                 Arc::new(NodeProvider { kind: NodeKind::Pnpm }),
                 Arc::new(NodeProvider { kind: NodeKind::Npm }),
                 Arc::new(PythonProvider { kind: PythonKind::Uv }),
@@ -331,14 +337,51 @@ impl ProviderRegistry {
         }
 
         let output = run_command(&plan.command, &plan.args, config.action_timeout_secs).await?;
-        Ok(ActionResult {
+        let result = ActionResult {
             plan,
             success: output.success(),
             exit_code: output.exit_code,
             stdout: output.stdout,
             stderr: output.stderr,
             duration_ms: output.duration_ms,
-        })
+        };
+        let _ = crate::history::record_result(&result);
+        Ok(result)
+    }
+
+    pub async fn execute_plan_streaming<F>(
+        &self,
+        plan: ExecutionPlan,
+        config: &BlazyConfig,
+        allow_elevation_override: bool,
+        on_line: F,
+    ) -> Result<ActionResult, String>
+    where
+        F: FnMut(&'static str, &str),
+    {
+        if config.is_denied(plan.provider) {
+            return Err(format!("provider '{}' is denied by policy", plan.provider));
+        }
+        if plan.requires_elevation && !(config.allow_elevation || allow_elevation_override) {
+            return Err(format!(
+                "plan for '{}:{}' may require administrator elevation, which is disabled by policy (re-run with --allow-elevation or set allow_elevation = true)",
+                plan.provider, plan.target
+            ));
+        }
+
+        let output =
+            run_command_streaming(&plan.command, &plan.args, config.action_timeout_secs, on_line)
+                .await?;
+        let result = ActionResult {
+            plan,
+            success: output.success(),
+            exit_code: output.exit_code,
+            stdout: output.stdout,
+            stderr: output.stderr,
+            duration_ms: output.duration_ms,
+        };
+        let _ = crate::history::record_result(&result);
+        Ok(result)
     }
 }
 

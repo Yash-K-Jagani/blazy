@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BlazyConfig {
     /// Ordered preference when resolving an unqualified package name.
     pub provider_priority: Vec<ProviderId>,
@@ -21,8 +22,12 @@ impl Default for BlazyConfig {
         Self {
             provider_priority: vec![
                 ProviderId::Scoop,
+                ProviderId::Brew,
                 ProviderId::Winget,
                 ProviderId::Choco,
+                ProviderId::Apt,
+                ProviderId::Pacman,
+                ProviderId::Dnf,
                 ProviderId::Uv,
                 ProviderId::Pip,
                 ProviderId::Pnpm,

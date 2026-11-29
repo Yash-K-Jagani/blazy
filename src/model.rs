@@ -10,6 +10,10 @@ pub enum ProviderId {
     Scoop,
     Winget,
     Choco,
+    Brew,
+    Apt,
+    Pacman,
+    Dnf,
     Npm,
     Pnpm,
     Uv,
@@ -18,10 +22,14 @@ pub enum ProviderId {
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 8] = [
+    pub const ALL: [ProviderId; 12] = [
         ProviderId::Scoop,
         ProviderId::Winget,
         ProviderId::Choco,
+        ProviderId::Brew,
+        ProviderId::Apt,
+        ProviderId::Pacman,
+        ProviderId::Dnf,
         ProviderId::Pnpm,
         ProviderId::Npm,
         ProviderId::Uv,
@@ -34,6 +42,10 @@ impl ProviderId {
             ProviderId::Scoop => "scoop",
             ProviderId::Winget => "winget",
             ProviderId::Choco => "choco",
+            ProviderId::Brew => "brew",
+            ProviderId::Apt => "apt",
+            ProviderId::Pacman => "pacman",
+            ProviderId::Dnf => "dnf",
             ProviderId::Npm => "npm",
             ProviderId::Pnpm => "pnpm",
             ProviderId::Uv => "uv",
@@ -44,7 +56,13 @@ impl ProviderId {
 
     pub fn category(&self) -> ProviderCategory {
         match self {
-            ProviderId::Scoop | ProviderId::Winget | ProviderId::Choco => ProviderCategory::System,
+            ProviderId::Scoop
+            | ProviderId::Winget
+            | ProviderId::Choco
+            | ProviderId::Brew
+            | ProviderId::Apt
+            | ProviderId::Pacman
+            | ProviderId::Dnf => ProviderCategory::System,
             ProviderId::Npm | ProviderId::Pnpm => ProviderCategory::Node,
             ProviderId::Uv | ProviderId::Pip => ProviderCategory::Python,
             ProviderId::Cargo => ProviderCategory::Rust,
@@ -66,6 +84,10 @@ impl FromStr for ProviderId {
             "scoop" => Ok(ProviderId::Scoop),
             "winget" => Ok(ProviderId::Winget),
             "choco" | "chocolatey" => Ok(ProviderId::Choco),
+            "brew" | "homebrew" => Ok(ProviderId::Brew),
+            "apt" | "apt-get" => Ok(ProviderId::Apt),
+            "pacman" => Ok(ProviderId::Pacman),
+            "dnf" => Ok(ProviderId::Dnf),
             "npm" => Ok(ProviderId::Npm),
             "pnpm" => Ok(ProviderId::Pnpm),
             "uv" => Ok(ProviderId::Uv),
