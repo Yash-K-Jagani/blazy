@@ -1,0 +1,174 @@
+use crate::model::{
+    ActionResult, ApiEnvelope, ExecutionPlan, InstalledPackage, PackageCandidate, ProviderStatus,
+};
+use serde::Serialize;
+use std::io::IsTerminal;
+
+pub fn stdout_is_tty() -> bool {
+    std::io::stdout().is_terminal()
+}
+
+pub fn stdin_is_tty() -> bool {
+    std::io::stdin().is_terminal()
+}
+
+pub fn print_json_ok<T: Serialize>(data: T, warnings: Vec<String>) {
+    let env = ApiEnvelope::success(data, warnings);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&env).expect("JSON serialization should not fail")
+    );
+}
+
+pub fn print_json_err(code: &str, message: &str, remediation: Option<String>) {
+    let env = ApiEnvelope::<serde_json::Value>::failure(code, message, remediation);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&env).expect("JSON serialization should not fail")
+    );
+}
+
+pub fn print_doctor_human(statuses: &[ProviderStatus], warnings: &[String]) {
+    let color = stdout_is_tty();
+    println!("blazy doctor — package manager environment\n");
+    println!(
+        "{:<10} {:<10} {:<24} {}",
+        "PROVIDER", "STATUS", "VERSION", "EXECUTABLE"
+    );
+    println!("{}", "-".repeat(78));
+
+    for s in statuses {
+        let badge = if s.available {
+            if color { "\x1b[32mavailable\x1b[0m" } else { "available" }
+        } else if color {
+            "\x1b[90mmissing\x1b[0m  "
+        } else {
+            "missing"
+        };
+        let ver = s
+            .version
+            .as_deref()
+            .map(|v| truncate(v, 22))
+            .unwrap_or_else(|| "-".to_string());
+        let exe = s.executable.as_deref().unwrap_or("-");
+        // Pad status manually when ANSI codes are present
+        if color {
+            println!("{:<10} {}  {:<24} {}", s.id.as_str(), badge, ver, exe);
+        } else {
+            println!("{:<10} {:<10} {:<24} {}", s.id.as_str(), badge, ver, exe);
+        }
+    }
+
+    print_warnings(warnings);
+}
+
+pub fn print_search_human(candidates: &[PackageCandidate], warnings: &[String]) {
+    if candidates.is_empty() {
+        println!("No matching packages found.");
+        print_warnings(warnings);
+        return;
+    }
+
+    println!(
+        "{:<9} {:<28} {:<16} {}",
+        "PROVIDER", "ID / NAME", "VERSION", "DESCRIPTION"
+    );
+    println!("{}", "-".repeat(86));
+    for c in candidates {
+        let ver = c.version.as_deref().unwrap_or("-");
+        let desc = c
+            .description
+            .as_deref()
+            .map(|d| truncate(d, 32))
+            .unwrap_or_else(|| "-".to_string());
+        let label = if c.id != c.name {
+            format!("{} ({})", truncate(&c.id, 18), truncate(&c.name, 10))
+        } else {
+            truncate(&c.name, 27)
+        };
+        println!(
+            "{:<9} {:<28} {:<16} {}",
+            c.provider,
+            label,
+            truncate(ver, 15),
+            desc
+        );
+    }
+    print_warnings(warnings);
+}
+
+pub fn print_list_human(packages: &[InstalledPackage], warnings: &[String]) {
+    if packages.is_empty() {
+        println!("No installed packages found.");
+        print_warnings(warnings);
+        return;
+    }
+
+    println!("{:<9} {:<32} {}", "PROVIDER", "PACKAGE", "VERSION");
+    println!("{}", "-".repeat(60));
+    for p in packages {
+        let ver = p.version.as_deref().unwrap_or("-");
+        println!("{:<9} {:<32} {}", p.provider, truncate(&p.name, 31), ver);
+    }
+    println!("\nTotal: {} packages", packages.len());
+    print_warnings(warnings);
+}
+
+pub fn print_plan_human(plan: &ExecutionPlan, warnings: &[String]) {
+    println!("Execution Plan:");
+    println!("  Action:    {}", plan.action);
+    println!("  Provider:  {}", plan.provider);
+    println!("  Target:    {}", plan.target);
+    println!("  Command:   {}", plan.command_line());
+    println!(
+        "  Elevation: {}",
+        if plan.requires_elevation {
+            "may require administrator"
+        } else {
+            "user-space"
+        }
+    );
+    for note in &plan.notes {
+        println!("  Note:      {note}");
+    }
+    print_warnings(warnings);
+}
+
+pub fn print_result_human(res: &ActionResult) {
+    if !res.stdout.trim().is_empty() {
+        println!("{}", res.stdout.trim_end());
+    }
+    if !res.stderr.trim().is_empty() {
+        eprintln!("{}", res.stderr.trim_end());
+    }
+    if res.success {
+        println!(
+            "\n[ok] {} {}:{} completed in {}ms",
+            res.plan.action, res.plan.provider, res.plan.target, res.duration_ms
+        );
+    } else {
+        eprintln!(
+            "\n[failed] {} {}:{} exited with {:?} ({}ms)",
+            res.plan.action, res.plan.provider, res.plan.target, res.exit_code, res.duration_ms
+        );
+    }
+}
+
+fn print_warnings(warnings: &[String]) {
+    if !warnings.is_empty() {
+        eprintln!();
+        for w in warnings {
+            eprintln!("warning: {w}");
+        }
+    }
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}

@@ -1,0 +1,363 @@
+pub mod cargo_pm;
+pub mod choco;
+pub mod exec;
+pub mod node;
+pub mod python;
+pub mod scoop;
+pub mod winget;
+
+use crate::config::BlazyConfig;
+use crate::model::{
+    ActionKind, ActionResult, ExecutionPlan, InstalledPackage, PackageCandidate, PackageTarget,
+    ProviderCapabilities, ProviderId, ProviderStatus,
+};
+use crate::providers::cargo_pm::CargoProvider;
+use crate::providers::choco::ChocoProvider;
+use crate::providers::exec::run_command;
+use crate::providers::node::{NodeKind, NodeProvider};
+use crate::providers::python::{PythonKind, PythonProvider};
+use crate::providers::scoop::ScoopProvider;
+use crate::providers::winget::WingetProvider;
+use async_trait::async_trait;
+use std::sync::Arc;
+use tokio::task::JoinSet;
+
+#[async_trait]
+pub trait Provider: Send + Sync {
+    fn id(&self) -> ProviderId;
+    fn display_name(&self) -> &'static str;
+    fn capabilities(&self) -> ProviderCapabilities;
+    async fn detect(&self) -> ProviderStatus;
+    async fn search(&self, query: &str, timeout_secs: u64) -> Result<Vec<PackageCandidate>, String>;
+    async fn list(&self, timeout_secs: u64) -> Result<Vec<InstalledPackage>, String>;
+    fn plan(&self, action: ActionKind, target: &PackageTarget) -> Result<ExecutionPlan, String>;
+}
+
+pub fn score_match(id: &str, name: &str, query: &str, base: u32) -> (bool, u32) {
+    let q = query.trim().to_ascii_lowercase();
+    let id_l = id.to_ascii_lowercase();
+    let name_l = name.to_ascii_lowercase();
+    let exact = id_l == q || name_l == q;
+    let bonus = if exact {
+        100
+    } else if id_l.starts_with(&q) || name_l.starts_with(&q) {
+        40
+    } else if id_l.contains(&q) || name_l.contains(&q) {
+        15
+    } else {
+        0
+    };
+    (exact, base + bonus)
+}
+
+pub struct ProviderRegistry {
+    providers: Vec<Arc<dyn Provider>>,
+}
+
+impl ProviderRegistry {
+    pub fn new() -> Self {
+        Self {
+            providers: vec![
+                Arc::new(ScoopProvider),
+                Arc::new(WingetProvider),
+                Arc::new(ChocoProvider),
+                Arc::new(NodeProvider { kind: NodeKind::Pnpm }),
+                Arc::new(NodeProvider { kind: NodeKind::Npm }),
+                Arc::new(PythonProvider { kind: PythonKind::Uv }),
+                Arc::new(PythonProvider { kind: PythonKind::Pip }),
+                Arc::new(CargoProvider),
+            ],
+        }
+    }
+
+    pub fn get(&self, id: ProviderId) -> Option<Arc<dyn Provider>> {
+        self.providers.iter().find(|p| p.id() == id).cloned()
+    }
+
+    pub async fn detect_all(&self) -> Vec<ProviderStatus> {
+        let mut set = JoinSet::new();
+        for p in &self.providers {
+            let p = Arc::clone(p);
+            set.spawn(async move { p.detect().await });
+        }
+        let mut statuses = Vec::new();
+        while let Some(res) = set.join_next().await {
+            if let Ok(status) = res {
+                statuses.push(status);
+            }
+        }
+        // Keep deterministic order matching ProviderId::ALL
+        statuses.sort_by_key(|s| {
+            ProviderId::ALL
+                .iter()
+                .position(|id| *id == s.id)
+                .unwrap_or(usize::MAX)
+        });
+        statuses
+    }
+
+    pub async fn search_all(
+        &self,
+        query: &str,
+        filter: &[ProviderId],
+        config: &BlazyConfig,
+    ) -> (Vec<PackageCandidate>, Vec<String>) {
+        let statuses = self.detect_all().await;
+        let mut set = JoinSet::new();
+        let mut warnings = Vec::new();
+
+        for status in statuses {
+            if !status.available {
+                continue;
+            }
+            if config.is_denied(status.id) {
+                continue;
+            }
+            if !filter.is_empty() && !filter.contains(&status.id) {
+                continue;
+            }
+            if !status.capabilities.supports_search {
+                continue;
+            }
+            if let Some(provider) = self.get(status.id) {
+                let q = query.to_string();
+                let timeout = config.query_timeout_secs;
+                set.spawn(async move { (provider.id(), provider.search(&q, timeout).await) });
+            }
+        }
+
+        let mut candidates = Vec::new();
+        while let Some(res) = set.join_next().await {
+            match res {
+                Ok((_, Ok(mut list))) => candidates.append(&mut list),
+                Ok((id, Err(err))) => warnings.push(format!("{id}: {err}")),
+                Err(err) => warnings.push(format!("search task failed: {err}")),
+            }
+        }
+
+        candidates.sort_by(|a, b| {
+            b.exact_match
+                .cmp(&a.exact_match)
+                .then_with(|| b.score.cmp(&a.score))
+                .then_with(|| {
+                    priority_rank(a.provider, config).cmp(&priority_rank(b.provider, config))
+                })
+        });
+
+        (candidates, warnings)
+    }
+
+    pub async fn list_all(
+        &self,
+        filter: &[ProviderId],
+        config: &BlazyConfig,
+    ) -> (Vec<InstalledPackage>, Vec<String>) {
+        let statuses = self.detect_all().await;
+        let mut set = JoinSet::new();
+        let mut warnings = Vec::new();
+
+        for status in statuses {
+            if !status.available || config.is_denied(status.id) {
+                continue;
+            }
+            if !filter.is_empty() && !filter.contains(&status.id) {
+                continue;
+            }
+            if let Some(provider) = self.get(status.id) {
+                let timeout = config.query_timeout_secs;
+                set.spawn(async move { (provider.id(), provider.list(timeout).await) });
+            }
+        }
+
+        let mut packages = Vec::new();
+        while let Some(res) = set.join_next().await {
+            match res {
+                Ok((_, Ok(mut list))) => packages.append(&mut list),
+                Ok((id, Err(err))) => warnings.push(format!("{id}: {err}")),
+                Err(err) => warnings.push(format!("list task failed: {err}")),
+            }
+        }
+
+        packages.sort_by(|a, b| {
+            a.provider
+                .as_str()
+                .cmp(b.provider.as_str())
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+
+        (packages, warnings)
+    }
+
+    pub async fn resolve_and_plan(
+        &self,
+        action: ActionKind,
+        raw_target: &str,
+        forced_provider: Option<ProviderId>,
+        config: &BlazyConfig,
+    ) -> Result<(ExecutionPlan, Vec<String>), String> {
+        let target = PackageTarget::parse(raw_target)?;
+        let chosen_explicit = forced_provider.or(target.explicit_provider);
+        let statuses = self.detect_all().await;
+
+        if let Some(id) = chosen_explicit {
+            if config.is_denied(id) {
+                return Err(format!("provider '{id}' is denied by blazy policy"));
+            }
+            let status = statuses
+                .iter()
+                .find(|s| s.id == id)
+                .ok_or_else(|| format!("unknown provider '{id}'"))?;
+            if !status.available {
+                return Err(format!(
+                    "provider '{id}' is not installed or not on PATH"
+                ));
+            }
+            let provider = self
+                .get(id)
+                .ok_or_else(|| format!("provider '{id}' not registered"))?;
+            return Ok((provider.plan(action, &target)?, Vec::new()));
+        }
+
+        // Smart resolution when no provider was explicitly specified
+        let mut warnings = Vec::new();
+        match action {
+            ActionKind::Add => {
+                let (candidates, search_warnings) = self.search_all(&target.name, &[], config).await;
+                warnings.extend(search_warnings);
+
+                if let Some(best) = candidates.first() {
+                    let resolved_target = PackageTarget {
+                        explicit_provider: Some(best.provider),
+                        name: best.id.clone(),
+                        version: target.version.clone(),
+                    };
+                    let provider = self
+                        .get(best.provider)
+                        .ok_or_else(|| "resolved provider missing".to_string())?;
+                    let mut plan = provider.plan(action, &resolved_target)?;
+                    if candidates.len() > 1 {
+                        let alts: Vec<String> = candidates
+                            .iter()
+                            .skip(1)
+                            .take(3)
+                            .map(|c| format!("{}:{}", c.provider, c.id))
+                            .collect();
+                        plan.notes.push(format!(
+                            "Auto-resolved to {}:{}; alternatives: {}",
+                            best.provider,
+                            best.id,
+                            alts.join(", ")
+                        ));
+                    }
+                    return Ok((plan, warnings));
+                }
+
+                // Fallback to highest-priority available non-denied provider
+                if let Some(fallback_id) = first_available_priority(&statuses, config) {
+                    let provider = self.get(fallback_id).unwrap();
+                    let mut plan = provider.plan(action, &target)?;
+                    plan.notes.push(format!(
+                        "No exact search match found; falling back to priority provider '{fallback_id}'"
+                    ));
+                    return Ok((plan, warnings));
+                }
+
+                Err("no available package managers found on this system".to_string())
+            }
+            ActionKind::Remove | ActionKind::Update => {
+                if target.name == "*" {
+                    if let Some(id) = first_available_priority(&statuses, config) {
+                        let provider = self.get(id).unwrap();
+                        return Ok((provider.plan(action, &target)?, warnings));
+                    }
+                    return Err("no available package managers found".to_string());
+                }
+
+                let (installed, list_warnings) = self.list_all(&[], config).await;
+                warnings.extend(list_warnings);
+                let q = target.name.to_ascii_lowercase();
+                let mut matches: Vec<InstalledPackage> = installed
+                    .into_iter()
+                    .filter(|p| {
+                        p.name.to_ascii_lowercase() == q || p.id.to_ascii_lowercase() == q
+                    })
+                    .collect();
+                matches.sort_by_key(|p| priority_rank(p.provider, config));
+
+                if let Some(first) = matches.first() {
+                    let provider = self.get(first.provider).unwrap();
+                    let resolved_target = PackageTarget {
+                        explicit_provider: Some(first.provider),
+                        name: first.id.clone(),
+                        version: target.version.clone(),
+                    };
+                    let mut plan = provider.plan(action, &resolved_target)?;
+                    if matches.len() > 1 {
+                        let others: Vec<String> = matches
+                            .iter()
+                            .skip(1)
+                            .map(|m| format!("{}:{}", m.provider, m.id))
+                            .collect();
+                        plan.notes.push(format!(
+                            "Also installed in: {}",
+                            others.join(", ")
+                        ));
+                    }
+                    return Ok((plan, warnings));
+                }
+
+                Err(format!(
+                    "package '{}' was not found in any installed provider; specify a provider like `scoop:{}`",
+                    target.name, target.name
+                ))
+            }
+        }
+    }
+
+    pub async fn execute_plan(
+        &self,
+        plan: ExecutionPlan,
+        config: &BlazyConfig,
+        allow_elevation_override: bool,
+    ) -> Result<ActionResult, String> {
+        if config.is_denied(plan.provider) {
+            return Err(format!("provider '{}' is denied by policy", plan.provider));
+        }
+        if plan.requires_elevation && !(config.allow_elevation || allow_elevation_override) {
+            return Err(format!(
+                "plan for '{}:{}' may require administrator elevation, which is disabled by policy (re-run with --allow-elevation or set allow_elevation = true)",
+                plan.provider, plan.target
+            ));
+        }
+
+        let output = run_command(&plan.command, &plan.args, config.action_timeout_secs).await?;
+        Ok(ActionResult {
+            plan,
+            success: output.success(),
+            exit_code: output.exit_code,
+            stdout: output.stdout,
+            stderr: output.stderr,
+            duration_ms: output.duration_ms,
+        })
+    }
+}
+
+fn priority_rank(id: ProviderId, config: &BlazyConfig) -> usize {
+    config
+        .provider_priority
+        .iter()
+        .position(|p| *p == id)
+        .unwrap_or(usize::MAX)
+}
+
+fn first_available_priority(statuses: &[ProviderStatus], config: &BlazyConfig) -> Option<ProviderId> {
+    for &id in &config.provider_priority {
+        if config.is_denied(id) {
+            continue;
+        }
+        if statuses.iter().any(|s| s.id == id && s.available) {
+            return Some(id);
+        }
+    }
+    None
+}

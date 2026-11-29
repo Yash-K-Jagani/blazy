@@ -1,0 +1,209 @@
+use crate::model::{
+    ActionKind, ExecutionPlan, InstalledPackage, PackageCandidate, PackageTarget,
+    ProviderCapabilities, ProviderId, ProviderStatus,
+};
+use crate::providers::exec::{find_executable, first_non_empty_line, run_command};
+use crate::providers::{score_match, Provider};
+use async_trait::async_trait;
+
+pub struct ScoopProvider;
+
+#[async_trait]
+impl Provider for ScoopProvider {
+    fn id(&self) -> ProviderId {
+        ProviderId::Scoop
+    }
+
+    fn display_name(&self) -> &'static str {
+        "Scoop"
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            supports_search: true,
+            supports_list: true,
+            supports_update_all: true,
+            supports_json: false,
+            may_require_elevation: false,
+        }
+    }
+
+    async fn detect(&self) -> ProviderStatus {
+        let exe = find_executable(&["scoop"]);
+        let mut notes = Vec::new();
+        let version = if let Some(ref bin) = exe {
+            match run_command(bin, &["--version".to_string()], 10).await {
+                Ok(out) if out.success() => first_non_empty_line(&out.stdout),
+                Ok(out) => {
+                    notes.push(format!(
+                        "scoop --version exited with {:?}",
+                        out.exit_code
+                    ));
+                    None
+                }
+                Err(err) => {
+                    notes.push(err);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        ProviderStatus {
+            id: self.id(),
+            display_name: self.display_name().to_string(),
+            category: self.id().category(),
+            available: exe.is_some(),
+            version,
+            executable: exe,
+            capabilities: self.capabilities(),
+            notes,
+        }
+    }
+
+    async fn search(&self, query: &str, timeout_secs: u64) -> Result<Vec<PackageCandidate>, String> {
+        let bin = find_executable(&["scoop"]).ok_or_else(|| "scoop not found".to_string())?;
+        let out = run_command(&bin, &["search".to_string(), query.to_string()], timeout_secs).await?;
+        if !out.success() && out.stdout.trim().is_empty() {
+            return Err(format!("scoop search failed: {}", out.stderr.trim()));
+        }
+        Ok(parse_scoop_search(&out.stdout, query))
+    }
+
+    async fn list(&self, timeout_secs: u64) -> Result<Vec<InstalledPackage>, String> {
+        let bin = find_executable(&["scoop"]).ok_or_else(|| "scoop not found".to_string())?;
+        let out = run_command(&bin, &["list".to_string()], timeout_secs).await?;
+        if !out.success() {
+            return Err(format!("scoop list failed: {}", out.stderr.trim()));
+        }
+        Ok(parse_scoop_list(&out.stdout))
+    }
+
+    fn plan(&self, action: ActionKind, target: &PackageTarget) -> Result<ExecutionPlan, String> {
+        let bin = find_executable(&["scoop"]).unwrap_or_else(|| "scoop".to_string());
+        let pkg_spec = match (&target.version, action) {
+            (Some(ver), ActionKind::Add) => format!("{}@{}", target.name, ver),
+            _ => target.name.clone(),
+        };
+
+        let args = match action {
+            ActionKind::Add => vec!["install".to_string(), pkg_spec.clone()],
+            ActionKind::Remove => vec!["uninstall".to_string(), pkg_spec.clone()],
+            ActionKind::Update => {
+                if pkg_spec == "*" {
+                    vec!["update".to_string(), "*".to_string()]
+                } else {
+                    vec!["update".to_string(), pkg_spec.clone()]
+                }
+            }
+        };
+
+        Ok(ExecutionPlan {
+            action,
+            target: pkg_spec,
+            provider: self.id(),
+            command: bin,
+            args,
+            requires_elevation: false,
+            reversible: true,
+            notes: vec!["Scoop installs into user-space without admin elevation".to_string()],
+        })
+    }
+}
+
+pub fn parse_scoop_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
+    let mut results = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("Results from")
+            || trimmed.starts_with("Name")
+            || trimmed.starts_with("---")
+            || trimmed.starts_with('\'')
+        {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        if cols.is_empty() {
+            continue;
+        }
+        let name = cols[0].to_string();
+        let version = cols.get(1).map(|v| (*v).to_string());
+        let source = cols.get(2).map(|s| format!("bucket: {s}"));
+        let (exact_match, score) = score_match(&name, &name, query, 95);
+        results.push(PackageCandidate {
+            provider: ProviderId::Scoop,
+            id: name.clone(),
+            name,
+            version,
+            description: source,
+            exact_match,
+            score,
+        });
+    }
+    results
+}
+
+pub fn parse_scoop_list(stdout: &str) -> Vec<InstalledPackage> {
+    let mut results = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("Installed apps")
+            || trimmed.starts_with("Name")
+            || trimmed.starts_with("---")
+        {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        if cols.len() >= 2 {
+            results.push(InstalledPackage {
+                provider: ProviderId::Scoop,
+                id: cols[0].to_string(),
+                name: cols[0].to_string(),
+                version: Some(cols[1].to_string()),
+            });
+        }
+    }
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_scoop_search_output() {
+        let sample = "\
+Results from local buckets...
+
+Name      Version   Source
+----      -------   ------
+ripgrep   14.1.1    main
+fd        10.2.0    main
+";
+        let items = parse_scoop_search(sample, "ripgrep");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "ripgrep");
+        assert_eq!(items[0].version.as_deref(), Some("14.1.1"));
+        assert!(items[0].exact_match);
+        assert!(!items[1].exact_match);
+    }
+
+    #[test]
+    fn parses_scoop_list_output() {
+        let sample = "\
+Installed apps:
+
+Name   Version   Source   Updated
+----   -------   ------   -------
+git    2.47.1    main     2026-01-01
+";
+        let items = parse_scoop_list(sample);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "git");
+        assert_eq!(items[0].version.as_deref(), Some("2.47.1"));
+    }
+}
+
