@@ -1,6 +1,7 @@
 use crate::config::BlazyConfig;
-use crate::model::{PackageCandidate, ProviderId};
+use crate::model::ProviderId;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -473,33 +474,24 @@ pub fn lookup_dynamic(query: &str) -> Option<DynamicCatalogEntry> {
     })
 }
 
-pub fn lookup(query: &str) -> Option<&'static CatalogEntry> {
-    let q = query.trim().to_ascii_lowercase();
-    CATALOG.iter().find(|entry| {
-        entry.canonical == q || entry.aliases.iter().any(|alias| *alias == q)
+static CATALOG_INDEX: OnceLock<HashMap<&'static str, &'static CatalogEntry>> = OnceLock::new();
+
+fn catalog_index() -> &'static HashMap<&'static str, &'static CatalogEntry> {
+    CATALOG_INDEX.get_or_init(|| {
+        let mut map = HashMap::with_capacity(CATALOG.len() * 2);
+        for entry in CATALOG {
+            map.insert(entry.canonical, entry);
+            for alias in entry.aliases {
+                map.insert(*alias, entry);
+            }
+        }
+        map
     })
 }
 
-#[allow(dead_code)]
-pub fn candidates_from_catalog(
-    entry: &CatalogEntry,
-    available: &[ProviderId],
-) -> Vec<PackageCandidate> {
-    entry
-        .mappings
-        .iter()
-        .filter(|m| available.contains(&m.provider))
-        .enumerate()
-        .map(|(idx, m)| PackageCandidate {
-            provider: m.provider,
-            id: m.package_id.to_string(),
-            name: entry.canonical.to_string(),
-            version: None,
-            description: Some(format!("[catalog] {}", entry.summary)),
-            exact_match: true,
-            score: 250u32.saturating_sub(idx as u32 * 5),
-        })
-        .collect()
+pub fn lookup(query: &str) -> Option<&'static CatalogEntry> {
+    let q = query.trim().to_ascii_lowercase();
+    catalog_index().get(q.as_str()).copied()
 }
 
 #[cfg(test)]

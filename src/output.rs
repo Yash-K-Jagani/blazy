@@ -135,11 +135,18 @@ pub fn print_list_human(packages: &[InstalledPackage], warnings: &[String]) {
 
     println!("{:<9} {:<32} {}", "PROVIDER", "PACKAGE", "VERSION");
     println!("{}", "-".repeat(60));
+    let mut counts: std::collections::BTreeMap<&'static str, usize> =
+        std::collections::BTreeMap::new();
     for p in packages {
+        *counts.entry(p.provider.as_str()).or_insert(0) += 1;
         let ver = p.version.as_deref().unwrap_or("-");
-        println!("{:<9} {:<32} {}", p.provider, truncate(&p.name, 31), ver);
+        println!("{:<9} {:<32} {}", p.provider.as_str(), truncate(&p.name, 31), ver);
     }
-    println!("\nTotal: {} packages", packages.len());
+    let breakdown: Vec<String> = counts
+        .into_iter()
+        .map(|(prov, count)| format!("{prov}: {count}"))
+        .collect();
+    println!("\nTotal: {} packages ({})", packages.len(), breakdown.join(" | "));
     print_warnings(warnings);
 }
 

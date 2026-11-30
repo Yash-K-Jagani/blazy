@@ -96,10 +96,8 @@ pub async fn run_update_all(
         let mut set = tokio::task::JoinSet::new();
         for plan in plans {
             let cfg = config.clone();
-            set.spawn(async move {
-                let reg = ProviderRegistry::new();
-                reg.execute_plan(plan, &cfg, allow_elevation).await
-            });
+            let reg = registry.clone();
+            set.spawn(async move { reg.execute_plan(plan, &cfg, allow_elevation).await });
         }
         while let Some(joined) = set.join_next().await {
             match joined {
@@ -619,8 +617,8 @@ pub async fn run_sync(
     let mut set = tokio::task::JoinSet::new();
     for (_pid, provider_plans) in by_provider {
         let cfg = config.clone();
+        let reg = registry.clone();
         set.spawn(async move {
-            let reg = ProviderRegistry::new();
             let mut batch = Vec::new();
             for plan in provider_plans {
                 batch.push(reg.execute_plan(plan, &cfg, allow_elevation).await);

@@ -108,6 +108,7 @@ pub enum Commands {
     },
 
     /// Update a specific package or all packages across providers (use `*` or omit target for all)
+    #[command(alias = "upgrade")]
     Update {
         /// Optional package target; omit or pass `*` to update all available providers
         target: Option<String>,

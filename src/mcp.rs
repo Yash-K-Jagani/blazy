@@ -286,6 +286,19 @@ fn tool_definitions() -> Value {
                 },
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "inspect_package",
+            "description": "Inspect catalog mappings, PATH status, elevation risk, and best install plan for a package.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "Package name or target (e.g. rg, python, github:sharkdp/fd)" },
+                    "provider": { "type": "string", "description": "Optional forced provider ID" }
+                },
+                "required": ["target"],
+                "additionalProperties": false
+            }
         }
     ])
 }
@@ -424,6 +437,33 @@ async fn call_tool(
                 "warnings": warnings
             }))
         }
+        "inspect_package" => {
+            let Some(target) = args.get("target").and_then(|v| v.as_str()) else {
+                return mcp_err_code("INVALID_PARAMS", "missing required parameter 'target'", None);
+            };
+            let forced = match args.get("provider").and_then(|v| v.as_str()) {
+                Some(p) => match ProviderId::from_str(p) {
+                    Ok(id) => Some(id),
+                    Err(e) => return mcp_err_code("INVALID_PARAMS", &e, None),
+                },
+                None => None,
+            };
+            let entry = crate::catalog::lookup_dynamic(target);
+            let which = entry
+                .as_ref()
+                .map(|e| crate::diagnostics::inspect_which(&e.binary))
+                .unwrap_or_else(|| crate::diagnostics::inspect_which(target));
+            let plan_res = registry
+                .resolve_and_plan(ActionKind::Add, target, forced, config)
+                .await;
+            mcp_ok(json!({
+                "target": target,
+                "catalog": entry,
+                "path_status": which,
+                "plan": plan_res.as_ref().ok().map(|(p, _)| p),
+                "plan_error": plan_res.as_ref().err(),
+            }))
+        }
         other => mcp_err(&format!("unknown tool '{other}'")),
     }
 }
@@ -530,6 +570,6 @@ mod tests {
 
         let tools = handle_request(json!(2), "tools/list", json!({}), &registry, &config, &mut cache).await;
         let arr = tools.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(arr.len(), 8);
+        assert_eq!(arr.len(), 9);
     }
 }

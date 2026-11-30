@@ -130,14 +130,15 @@ pub fn filter_plausible_candidates(
         .collect()
 }
 
+#[derive(Clone)]
 pub struct ProviderRegistry {
-    providers: Vec<Arc<dyn Provider>>,
+    providers: Arc<Vec<Arc<dyn Provider>>>,
 }
 
 impl ProviderRegistry {
     pub fn new() -> Self {
         Self {
-            providers: vec![
+            providers: Arc::new(vec![
                 Arc::new(ScoopProvider),
                 Arc::new(WingetProvider),
                 Arc::new(ChocoProvider),
@@ -166,7 +167,7 @@ impl ProviderRegistry {
                 Arc::new(LangProvider { kind: LangKind::Luarocks }),
                 Arc::new(LangProvider { kind: LangKind::Dart }),
                 Arc::new(GithubProvider),
-            ],
+            ]),
         }
     }
 
@@ -188,7 +189,7 @@ impl ProviderRegistry {
 
     pub async fn detect_all(&self) -> Vec<ProviderStatus> {
         let mut set = JoinSet::new();
-        for p in &self.providers {
+        for p in self.providers.iter() {
             let p = Arc::clone(p);
             set.spawn(async move { p.detect().await });
         }
@@ -335,7 +336,7 @@ impl ProviderRegistry {
         let mut warnings = Vec::new();
 
         for status in statuses {
-            if !status.available || config.is_denied(status.id) {
+            if !status.available || config.is_denied(status.id) || !status.capabilities.supports_list {
                 continue;
             }
             if !filter.is_empty() && !filter.contains(&status.id) {

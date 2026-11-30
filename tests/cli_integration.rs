@@ -108,7 +108,7 @@ fn mcp_stdio_initialize_tools_and_safe_apply_dry_run() {
     assert_eq!(r1["result"]["serverInfo"]["name"], "blazy");
 
     let r2: Value = serde_json::from_str(lines[1]).unwrap();
-    assert_eq!(r2["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(r2["result"]["tools"].as_array().unwrap().len(), 9);
 
     let r3: Value = serde_json::from_str(lines[2]).unwrap();
     let text = r3["result"]["content"][0]["text"].as_str().unwrap();
