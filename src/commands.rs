@@ -138,67 +138,6 @@ pub async fn run_update_all(
     }
 }
 
-pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistry) -> ExitCode {
-    loop {
-        println!("\n=== blazy interactive dashboard ===");
-        println!("  [1] Doctor (environment & providers)");
-        println!("  [2] Check Outdated packages");
-        println!("  [3] Audit Cross-Provider Duplicates");
-        println!("  [4] Search & Plan Install");
-        println!("  [5] Sync blazy.toml (dry-run)");
-        println!("  [q] Quit");
-        print!("\nChoose an option: ");
-        let _ = io::stdout().flush();
-
-        let mut choice = String::new();
-        if io::stdin().read_line(&mut choice).is_err() {
-            break;
-        }
-        match choice.trim().to_ascii_lowercase().as_str() {
-            "1" => {
-                let statuses = registry.detect_all().await;
-                crate::output::print_doctor_human(&statuses, &[]);
-                print_doctor_summary();
-            }
-            "2" => {
-                let (outdated, warnings) = registry.outdated_all(&[], config).await;
-                crate::output::print_outdated_human(&outdated, &warnings);
-            }
-            "3" => {
-                let (installed, _) = registry.list_all(&[], config).await;
-                let dups = diagnostics::find_duplicates(&installed);
-                if dups.is_empty() {
-                    println!("Audit clean: 0 duplicates across {} packages.", installed.len());
-                } else {
-                    for d in dups {
-                        println!("  - {}: {}", d.canonical, d.recommendation);
-                    }
-                }
-            }
-            "4" => {
-                print!("Enter package name to search: ");
-                let _ = io::stdout().flush();
-                let mut q = String::new();
-                if io::stdin().read_line(&mut q).is_ok() {
-                    let q = q.trim();
-                    if !q.is_empty() {
-                        let (raw, warnings) = registry.search_all(q, &[], config).await;
-                        let mut cands = crate::providers::filter_plausible_candidates(raw, q);
-                        cands.truncate(10);
-                        crate::output::print_search_human(&cands, &warnings);
-                    }
-                }
-            }
-            "5" => {
-                let _ = run_sync("blazy.toml", true, false, false, false, false, config, vec![], registry).await;
-            }
-            "q" | "quit" | "exit" => break,
-            _ => println!("Unknown option."),
-        }
-    }
-    ExitCode::SUCCESS
-}
-
 #[allow(clippy::too_many_arguments)]
 pub async fn run_mutating_action(
     action: ActionKind,
