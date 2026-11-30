@@ -1,51 +1,114 @@
 # blazy
 
-A unified meta-package manager for **humans and AI** — built in Rust.
+**One package manager to rule all your package managers — built for humans and AI.**
 
-`blazy` routes package operations across Windows (`scoop`, `winget`, `choco`), macOS/Linux (`brew`, `apt`, `pacman`, `dnf`), and universal language toolchains (`npm`, `pnpm`, `yarn`, `bun`, `deno`, `uv`, `pip`, `cargo`, `go`, `dotnet`, `gem`, `composer`, `luarocks`, `dart`) through one consistent CLI, deterministic dry-run plans, structured `--json` / `--ndjson` output, and a built-in MCP server (`blazy mcp`).
+`blazy` unifies **21 OS and language package managers** (`scoop`, `winget`, `choco`, `brew`, `apt`, `pacman`, `dnf`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `uv`, `pip`, `cargo`, `go`, `dotnet`, `gem`, `composer`, `luarocks`, `dart`) behind one fast Rust CLI and a built-in MCP server.
 
-## Features
+---
 
-- **Unified CLI:** `install` (`add`/`i`), `uninstall` (`remove`/`rm`), `update` (`<pkg>` or `*` for all), `outdated`, `search`, `plan`, `list`, `doctor`
-- **User Preferences (`~/.config/blazy/config.toml`):** `blazy config show`, `blazy config init`, `blazy config prefer scoop uv bun` to set your preferred manager priority order
-- **Ephemeral Runner & Bootstrapping:** `blazy run <tool> [args...]` (`uvx`, `bunx`, `pnpm dlx`, `npx`, `deno`, `go`) and `blazy bootstrap <manager>` (`scoop`, `uv`, `bun`, `pnpm`, `rustup`, `brew`)
-- **Cross-Ecosystem Catalog:** Instant, zero-network alias resolution (`rg` → `scoop:ripgrep` / `winget:BurntSushi.ripgrep.MSVC`, `fd` → `apt:fd-find`, `vscode` → `winget:Microsoft.VisualStudioCode` / `brew:visual-studio-code`)
-- **Conflict & Shadow Diagnostics:** `blazy which <cmd>` (detects shadowed binaries on `PATH` and owning manager) and `blazy audit` (flags cross-provider duplicates)
-- **Declarative Manifests:** `blazy init`, `blazy export`, `blazy sync` using `blazy.toml`
-- **Audit Log & Rollback:** `blazy history` and `blazy undo` backed by a local JSONL audit log
-- **Explicit or Smart Resolution:**
-  - Explicit provider: `blazy add scoop:ripgrep`, `blazy add uv:ruff@0.9.0`, `blazy add npm:@biomejs/biome`
-  - Smart resolution: `blazy add ripgrep` searches available providers and picks the best match by exactness and priority
-- **AI-First Contracts:**
-  - `--json` envelope (`schema_version`, `ok`, `data`, `warnings`, `error`)
-  - `--ndjson` streaming progress events (`plan`, `stdout`, `stderr`, `result`, `error`)
-  - `blazy plan <add|remove|update> <target>` or `--dry-run` for zero-side-effect inspection
-  - `blazy skill` to generate a ready-to-use `SKILL.md` for AI coding agents
-  - `blazy mcp` stdio JSON-RPC 2.0 server (`detect_providers`, `search_packages`, `list_installed`, `plan_action`, `apply_plan`)
-- **Safety Policy (`blazy.toml` or `~/.config/blazy/config.toml`):**
-  - Blocks elevation-requiring actions by default unless `--allow-elevation` or `allow_elevation = true`
-  - Supports `provider_priority` and `denied_providers`
+## Why `blazy`?
 
-## Quick Start
+- **No more guessing package IDs:** `blazy install python` or `blazy install rg` resolves the right package across ecosystems (`scoop:ripgrep`, `winget:BurntSushi.ripgrep.MSVC`, `apt:fd-find`, `winget:Microsoft.VisualStudioCode`).
+- **See your entire machine at once:** `blazy doctor`, `blazy outdated`, and `blazy update *` work across all your installed managers together.
+- **Catch `PATH` conflicts & duplicates:** `blazy which <cmd>` shows shadowed binaries and who owns them; `blazy audit` flags tools installed by multiple managers.
+- **Built for AI agents:** `--json`, `--ndjson` streaming, zero-side-effect `plan` / `--dry-run`, elevation guardrails, `history`/`undo`, `blazy skill`, and `blazy mcp`.
+
+---
+
+## Installation
+
+### Prebuilt Binary (Windows PowerShell)
+Download the latest release from [GitHub Releases](https://github.com/Yash-K-Jagani/blazy/releases) or install with:
+```powershell
+irm https://github.com/Yash-K-Jagani/blazy/releases/latest/download/blazy-windows-x86_64.zip -OutFile blazy.zip
+Expand-Archive blazy.zip -DestinationPath "$env:USERPROFILE\.local\bin" -Force
+```
+
+### From Source (Cargo)
+```powershell
+cargo install --git https://github.com/Yash-K-Jagani/blazy
+```
+
+### Scoop
+```powershell
+scoop install https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/packaging/scoop/blazy.json
+```
+
+---
+
+## Quick Start (Humans)
 
 ```powershell
-# Inspect available package managers
-cargo run -- doctor
+# 1. Inspect available package managers on your machine
+blazy doctor
 
-# Search across all available providers
-cargo run -- search ripgrep
+# 2. Set your preferred package manager priority (~/.config/blazy/config.toml)
+blazy config prefer scoop uv bun cargo
 
-# Preview an execution plan as JSON or NDJSON (no system changes)
-cargo run -- --json plan add scoop:ripgrep
-cargo run -- --ndjson add --dry-run scoop:ripgrep
+# 3. Install without typing a manager name
+blazy install python
+blazy install rg
 
-# Create/sync a declarative manifest
-cargo run -- init
-cargo run -- sync --dry-run
+# 4. Check for updates & update everything together
+blazy outdated
+blazy update *
 
-# Print an AI agent SKILL.md
-cargo run -- skill
+# 5. Diagnose shadowed binaries or cross-provider duplicates
+blazy which cargo
+blazy audit
 
-# Start the MCP stdio server
-cargo run -- mcp
+# 6. Run a tool ephemerally without installing globally
+blazy run ruff -- --version
+
+# 7. Bootstrap a missing package manager
+blazy bootstrap pnpm
+```
+
+---
+
+## Quick Start (AI Agents & MCP)
+
+### CLI JSON / NDJSON Mode
+```powershell
+blazy --json doctor
+blazy --json plan install rg
+blazy --ndjson --yes install scoop:ripgrep
+blazy skill --out SKILL.md
+```
+
+### MCP Server (`blazy mcp`)
+Add `blazy` to your MCP client configuration (Claude Desktop, Cursor, Antigravity, etc.):
+
+```json
+{
+  "mcpServers": {
+    "blazy": {
+      "command": "blazy",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Exposed MCP tools:
+- `detect_providers`
+- `search_packages`
+- `list_installed`
+- `plan_action`
+- `apply_plan`
+- `which_command`
+- `audit_duplicates`
+- `check_outdated`
+
+---
+
+## Declarative Manifests & Rollback
+
+```powershell
+blazy init                  # Create starter blazy.toml
+blazy export                # Export installed packages into blazy.toml
+blazy sync --dry-run        # Preview missing packages
+blazy sync                  # Install missing packages
+blazy history               # View audit log
+blazy undo                  # Roll back the last add/remove action
 ```
