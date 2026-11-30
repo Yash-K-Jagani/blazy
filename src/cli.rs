@@ -308,6 +308,18 @@ pub enum Commands {
     /// Open an interactive terminal dashboard for doctor, outdated, audit, search, and sync
     Ui,
 
+    /// Check for or install the latest release of blazy
+    #[command(name = "self-update", alias = "self_update")]
+    SelfUpdate {
+        /// Only check if a newer version is available without installing
+        #[arg(long)]
+        check: bool,
+
+        /// Show the update command without executing it
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
 }

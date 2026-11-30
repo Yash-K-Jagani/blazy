@@ -727,3 +727,276 @@ pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistr
     }
     ExitCode::SUCCESS
 }
+
+/// Detected installation channel and command for `blazy self-update`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SelfUpdatePlan {
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub update_available: Option<bool>,
+    pub install_method: String,
+    pub program: String,
+    pub args: Vec<String>,
+    pub command_line: String,
+}
+
+fn detect_self_update_command(exe_path: Option<&std::path::Path>) -> (&'static str, String, Vec<String>) {
+    let path_str = exe_path
+        .map(|p| p.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if path_str.contains("scoop") {
+        (
+            "scoop",
+            "scoop".into(),
+            vec!["update".into(), "blazy".into()],
+        )
+    } else if path_str.contains(".cargo\\bin") || path_str.contains(".cargo/bin") {
+        (
+            "cargo",
+            "cargo".into(),
+            vec![
+                "install".into(),
+                "blazy".into(),
+                "--locked".into(),
+                "--force".into(),
+            ],
+        )
+    } else if path_str.contains("homebrew") || path_str.contains("/cellar/") {
+        (
+            "homebrew",
+            "brew".into(),
+            vec!["upgrade".into(), "blazy".into()],
+        )
+    } else if cfg!(windows) {
+        (
+            "install.ps1",
+            "powershell.exe".into(),
+            vec![
+                "-NoProfile".into(),
+                "-ExecutionPolicy".into(),
+                "Bypass".into(),
+                "-Command".into(),
+                "irm https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/install.ps1 | iex".into(),
+            ],
+        )
+    } else {
+        (
+            "install.sh",
+            "sh".into(),
+            vec![
+                "-c".into(),
+                "curl -fsSL https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/install.sh | sh".into(),
+            ],
+        )
+    }
+}
+
+fn parse_semver_tuple(v: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = v.trim().trim_start_matches('v');
+    let core = trimmed.split('-').next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().unwrap_or("0").parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    Some((major, minor, patch))
+}
+
+async fn fetch_latest_blazy_version(timeout_secs: u64) -> Result<String, String> {
+    let url = "https://api.github.com/repos/Yash-K-Jagani/blazy/releases/latest";
+    let curl_out = crate::providers::exec::run_command(
+        "curl",
+        &[
+            "-fsSL".into(),
+            "-H".into(),
+            "User-Agent: blazy".into(),
+            url.into(),
+        ],
+        timeout_secs,
+    )
+    .await;
+
+    if let Ok(out) = curl_out {
+        if out.success() {
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&out.stdout) {
+                if let Some(tag) = json.get("tag_name").and_then(|t| t.as_str()) {
+                    return Ok(tag.trim_start_matches('v').to_string());
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let ps_out = crate::providers::exec::run_command(
+            "powershell.exe",
+            &[
+                "-NoProfile".into(),
+                "-Command".into(),
+                format!("(Invoke-RestMethod -Uri '{url}' -Headers @{{'User-Agent'='blazy'}}).tag_name"),
+            ],
+            timeout_secs,
+        )
+        .await;
+        if let Ok(out) = ps_out {
+            if out.success() {
+                let tag = out.stdout.trim().trim_start_matches('v').to_string();
+                if !tag.is_empty() {
+                    return Ok(tag);
+                }
+            }
+        }
+    }
+
+    Err("Could not fetch latest release metadata from GitHub.".to_string())
+}
+
+pub async fn run_self_update(
+    check_only: bool,
+    dry_run: bool,
+    json_mode: bool,
+    config: &BlazyConfig,
+    mut warnings: Vec<String>,
+) -> ExitCode {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let exe_path = std::env::current_exe().ok();
+    let (method, program, args) = detect_self_update_command(exe_path.as_deref());
+    let command_line = if args.is_empty() {
+        program.clone()
+    } else {
+        format!("{program} {}", args.join(" "))
+    };
+
+    let latest_version = match fetch_latest_blazy_version(config.query_timeout_secs).await {
+        Ok(v) => Some(v),
+        Err(err) => {
+            warnings.push(err);
+            None
+        }
+    };
+
+    let update_available = latest_version.as_deref().and_then(|lat| {
+        let cur_t = parse_semver_tuple(&current_version)?;
+        let lat_t = parse_semver_tuple(lat)?;
+        Some(lat_t > cur_t)
+    });
+
+    let plan = SelfUpdatePlan {
+        current_version: current_version.clone(),
+        latest_version: latest_version.clone(),
+        update_available,
+        install_method: method.to_string(),
+        program: program.clone(),
+        args: args.clone(),
+        command_line: command_line.clone(),
+    };
+
+    if check_only || dry_run {
+        if json_mode {
+            print_json_ok(plan, warnings);
+        } else {
+            println!("blazy current version: v{current_version}");
+            match &latest_version {
+                Some(lat) => println!("blazy latest version:  v{lat}"),
+                None => println!("blazy latest version:  unknown (offline or rate-limited)"),
+            }
+            println!("Install channel:       {method}");
+            println!("Update command:        {command_line}");
+            if update_available == Some(false) {
+                println!("Status:                up to date");
+            } else if update_available == Some(true) {
+                println!("Status:                update available");
+            }
+            crate::output::print_warnings(&warnings);
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if update_available == Some(false) {
+        if json_mode {
+            print_json_ok(plan, warnings);
+        } else {
+            println!("blazy v{current_version} is already up to date.");
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    let exec_res = crate::providers::exec::run_command(
+        &program,
+        &args,
+        config.query_timeout_secs.max(120),
+    )
+    .await;
+    match exec_res {
+        Ok(out) if out.success() => {
+            if json_mode {
+                print_json_ok(
+                    serde_json::json!({
+                        "updated": true,
+                        "plan": plan,
+                        "stdout": out.stdout.trim(),
+                    }),
+                    warnings,
+                );
+            } else {
+                println!("Successfully ran: {command_line}");
+                if !out.stdout.trim().is_empty() {
+                    println!("{}", out.stdout.trim());
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(out) => {
+            let msg = if out.stderr.trim().is_empty() {
+                out.stdout.trim().to_string()
+            } else {
+                out.stderr.trim().to_string()
+            };
+            emit_error(
+                json_mode,
+                "SELF_UPDATE_FAILED",
+                &format!("Self-update failed: {msg}"),
+                Some(format!("Try closing blazy and running manually: {command_line}")),
+            );
+            ExitCode::FAILURE
+        }
+        Err(err) => {
+            emit_error(
+                json_mode,
+                "SELF_UPDATE_FAILED",
+                &err,
+                Some(format!("Run manually: {command_line}")),
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn detects_install_channel_from_exe_path() {
+        let (m, p, _) = detect_self_update_command(Some(Path::new(r"C:\Users\me\scoop\shims\blazy.exe")));
+        assert_eq!(m, "scoop");
+        assert_eq!(p, "scoop");
+
+        let (m2, p2, _) = detect_self_update_command(Some(Path::new(r"C:\Users\me\.cargo\bin\blazy.exe")));
+        assert_eq!(m2, "cargo");
+        assert_eq!(p2, "cargo");
+
+        let (m3, p3, _) = detect_self_update_command(Some(Path::new("/opt/homebrew/bin/blazy")));
+        assert_eq!(m3, "homebrew");
+        assert_eq!(p3, "brew");
+    }
+
+    #[test]
+    fn parses_semver_and_compares() {
+        assert_eq!(parse_semver_tuple("v0.3.2"), Some((0, 3, 2)));
+        assert_eq!(parse_semver_tuple("0.3.1"), Some((0, 3, 1)));
+        assert!(parse_semver_tuple("0.3.2") > parse_semver_tuple("0.3.1"));
+        assert_eq!(parse_semver_tuple("invalid"), None);
+    }
+}

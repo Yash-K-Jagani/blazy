@@ -246,3 +246,16 @@ fn cli_provider_first_shorthand_works() {
     assert_eq!(json["data"]["provider"], "github");
     assert_eq!(json["data"]["target"], "sharkdp/fd");
 }
+
+#[test]
+fn cli_self_update_dry_run_json() {
+    let out = Command::new(blazy_bin())
+        .args(["--json", "self-update", "--dry-run"])
+        .output()
+        .expect("failed to run self-update dry-run");
+    assert!(out.status.success());
+    let json: Value = serde_json::from_slice(&out.stdout).expect("valid json");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["data"]["current_version"], env!("CARGO_PKG_VERSION"));
+    assert!(json["data"]["command_line"].as_str().is_some());
+}

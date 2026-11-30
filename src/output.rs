@@ -126,6 +126,14 @@ pub fn print_search_human(candidates: &[PackageCandidate], warnings: &[String]) 
     print_warnings(warnings);
 }
 
+fn format_provider_breakdown(counts: std::collections::BTreeMap<&'static str, usize>) -> String {
+    counts
+        .into_iter()
+        .map(|(prov, count)| format!("{prov}: {count}"))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
 pub fn print_list_human(packages: &[InstalledPackage], warnings: &[String]) {
     if packages.is_empty() {
         println!("No installed packages found.");
@@ -142,11 +150,11 @@ pub fn print_list_human(packages: &[InstalledPackage], warnings: &[String]) {
         let ver = p.version.as_deref().unwrap_or("-");
         println!("{:<9} {:<32} {}", p.provider.as_str(), truncate(&p.name, 31), ver);
     }
-    let breakdown: Vec<String> = counts
-        .into_iter()
-        .map(|(prov, count)| format!("{prov}: {count}"))
-        .collect();
-    println!("\nTotal: {} packages ({})", packages.len(), breakdown.join(" | "));
+    println!(
+        "\nTotal: {} packages ({})",
+        packages.len(),
+        format_provider_breakdown(counts)
+    );
     print_warnings(warnings);
 }
 
@@ -162,7 +170,10 @@ pub fn print_outdated_human(packages: &[OutdatedPackage], warnings: &[String]) {
         "PROVIDER", "PACKAGE", "CURRENT", "LATEST"
     );
     println!("{}", "-".repeat(70));
+    let mut counts: std::collections::BTreeMap<&'static str, usize> =
+        std::collections::BTreeMap::new();
     for p in packages {
+        *counts.entry(p.provider.as_str()).or_insert(0) += 1;
         let cur = p.current_version.as_deref().unwrap_or("-");
         let lat = p.latest_version.as_deref().unwrap_or("-");
         println!(
@@ -173,7 +184,11 @@ pub fn print_outdated_human(packages: &[OutdatedPackage], warnings: &[String]) {
             lat
         );
     }
-    println!("\nTotal outdated: {} packages", packages.len());
+    println!(
+        "\nTotal outdated: {} packages ({})",
+        packages.len(),
+        format_provider_breakdown(counts)
+    );
     print_warnings(warnings);
 }
 
@@ -217,7 +232,7 @@ pub fn print_result_human(res: &ActionResult) {
     }
 }
 
-fn print_warnings(warnings: &[String]) {
+pub fn print_warnings(warnings: &[String]) {
     if !is_quiet() && !warnings.is_empty() {
         eprintln!();
         for w in warnings {

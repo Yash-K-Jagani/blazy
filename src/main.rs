@@ -885,6 +885,9 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
             ExitCode::SUCCESS
         }
         Commands::Ui => commands::run_interactive_ui(&config, &registry).await,
+        Commands::SelfUpdate { check, dry_run } => {
+            commands::run_self_update(check, dry_run, cli.json, &config, config_warnings).await
+        }
     }
 }
 

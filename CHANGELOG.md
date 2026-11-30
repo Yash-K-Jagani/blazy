@@ -2,6 +2,18 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.3.2] - 2026-11-30
+
+### Added
+- **`blazy self-update`:** Check for or install the latest `blazy` release (`--check`, `--dry-run`, `--json`) across Scoop, Cargo, Homebrew, and GitHub installer scripts.
+- **`blazy upgrade` alias:** Added `upgrade` as an alias for `blazy update`.
+- **Per-Provider Breakdown:** `blazy list` and `blazy outdated` now display per-provider package counts in their summary lines.
+- **MCP `inspect_package` Tool:** Added `inspect_package` to the MCP server (now 9 tools total).
+
+### Changed
+- **Performance & Size:** Added `OnceLock<HashMap<...>>` `CATALOG_INDEX` for O(1) catalog lookups, `#[derive(Clone)]` on `ProviderRegistry` with `Arc<Vec<...>>` for zero-alloc parallel task cloning, `opt-level = "s"` release optimization, and skipped providers without list support in `list_all`.
+- **Cleanup:** Removed unused `candidates_from_catalog()`.
+
 ## [0.3.1] - 2026-11-30
 
 ### Fixed
