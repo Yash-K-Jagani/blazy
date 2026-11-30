@@ -1,0 +1,118 @@
+use serde_json::Value;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn blazy_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_blazy")
+}
+
+#[test]
+fn cli_json_catalog_and_config_smoke() {
+    let out = Command::new(blazy_bin())
+        .args(["--json", "catalog", "list"])
+        .output()
+        .expect("failed to run blazy");
+    assert!(out.status.success());
+    let json: Value = serde_json::from_slice(&out.stdout).expect("valid json");
+    assert_eq!(json["schema_version"], "1.0");
+    assert_eq!(json["ok"], true);
+    let data = json["data"].as_array().unwrap();
+    assert!(data.iter().any(|e| e["canonical"] == "ripgrep"));
+    assert!(data.iter().any(|e| e["canonical"] == "python"));
+
+    let cfg_out = Command::new(blazy_bin())
+        .args(["--json", "config", "show"])
+        .output()
+        .expect("failed to run blazy config show");
+    assert!(cfg_out.status.success());
+    let cfg_json: Value = serde_json::from_slice(&cfg_out.stdout).unwrap();
+    assert_eq!(cfg_json["ok"], true);
+    assert!(cfg_json["data"]["config"]["provider_priority"].is_array());
+}
+
+#[test]
+fn cli_json_plan_github_release() {
+    let out = Command::new(blazy_bin())
+        .args(["--json", "plan", "install", "github:sharkdp/fd"])
+        .output()
+        .expect("failed to run blazy plan");
+    assert!(out.status.success());
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["data"]["provider"], "github");
+    assert_eq!(json["data"]["target"], "sharkdp/fd");
+    assert_eq!(json["data"]["requires_elevation"], false);
+}
+
+#[test]
+fn cli_sync_locked_fails_on_drift() {
+    let tmp = std::env::temp_dir().join("blazy_it_locked_manifest.toml");
+    std::fs::write(&tmp, "tools = [\"definitely_missing_pkg_xyz_999\"]\n").unwrap();
+
+    let out = Command::new(blazy_bin())
+        .args([
+            "--json",
+            "sync",
+            "--file",
+            tmp.to_str().unwrap(),
+            "--locked",
+        ])
+        .output()
+        .expect("failed to run blazy sync --locked");
+    let _ = std::fs::remove_file(&tmp);
+
+    assert!(!out.status.success());
+    let json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["error"]["code"], "SYNC_LOCKED_DRIFT");
+}
+
+#[test]
+fn mcp_stdio_initialize_tools_and_safe_apply_dry_run() {
+    let mut child = Command::new(blazy_bin())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn blazy mcp");
+
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"apply_plan","arguments":{"action":"add","target":"github:sharkdp/fd"}}}"#
+        )
+        .unwrap();
+    }
+
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 3);
+
+    let r1: Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(r1["result"]["serverInfo"]["name"], "blazy");
+
+    let r2: Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(r2["result"]["tools"].as_array().unwrap().len(), 8);
+
+    let r3: Value = serde_json::from_str(lines[2]).unwrap();
+    let text = r3["result"]["content"][0]["text"].as_str().unwrap();
+    let payload: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(payload["dry_run"], true);
+    assert_eq!(payload["plan"]["provider"], "github");
+}

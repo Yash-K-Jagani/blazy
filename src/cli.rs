@@ -31,7 +31,11 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Commands {
     /// Inspect installed package managers, versions, and environment health
-    Doctor,
+    Doctor {
+        /// Exit with non-zero code if no package managers are available or PATH shadowing is detected
+        #[arg(long)]
+        check: bool,
+    },
 
     /// Search for a package across available providers
     Search {
@@ -179,6 +183,10 @@ pub enum Commands {
         /// Optional file path to write SKILL.md to (prints to stdout if omitted)
         #[arg(long)]
         out: Option<String>,
+
+        /// Install SKILL.md directly into an agent's skill directory (opencode, claude, cursor, antigravity)
+        #[arg(long, value_enum)]
+        install: Option<SkillClient>,
     },
 
     /// Locate a command on PATH, show shadowed binaries, and identify owning package managers
@@ -233,6 +241,16 @@ pub enum Commands {
         args: Vec<String>,
     },
 
+    /// Run a cached ephemeral tool alias saved with `blazy run --keep <alias>`
+    Tool {
+        /// Cached tool alias
+        alias: String,
+
+        /// Arguments passed through to the cached tool
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
     /// Bootstrap/install a missing package manager (scoop, uv, bun, pnpm, rustup, brew)
     Bootstrap {
         /// Name of the package manager to bootstrap
@@ -251,6 +269,14 @@ pub enum Commands {
 
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SkillClient {
+    Opencode,
+    Claude,
+    Cursor,
+    Antigravity,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

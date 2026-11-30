@@ -226,13 +226,14 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "apply_plan",
-            "description": "Plan and execute a package manager action (add, remove, or update).",
+            "description": "Plan and execute a package manager action (add, remove, or update). Defaults to dry_run=true for safety; pass dry_run=false to execute.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["add", "remove", "update"] },
                     "target": { "type": "string", "description": "Package target, e.g. ripgrep or scoop:ripgrep" },
                     "provider": { "type": "string", "description": "Optional forced provider ID" },
+                    "dry_run": { "type": "boolean", "default": true, "description": "Preview the execution plan without mutating (defaults to true)" },
                     "allow_elevation": { "type": "boolean", "description": "Allow actions that may trigger admin elevation" }
                 },
                 "required": ["action", "target"],
@@ -337,6 +338,10 @@ async fn call_tool(
                 Ok(v) => v,
                 Err(e) => return mcp_err(&e),
             };
+            let dry_run = args
+                .get("dry_run")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             let allow_elevation = args
                 .get("allow_elevation")
                 .and_then(|v| v.as_bool())
@@ -348,6 +353,9 @@ async fn call_tool(
                 Ok(v) => v,
                 Err(e) => return mcp_err(&e),
             };
+            if dry_run {
+                return mcp_ok(json!({ "dry_run": true, "plan": plan, "warnings": warnings }));
+            }
             match registry.execute_plan(plan, config, allow_elevation).await {
                 Ok(result) => {
                     let is_err = !result.success;

@@ -13,7 +13,7 @@ mod output;
 mod providers;
 mod runner;
 
-use crate::cli::{CatalogAction, Cli, Commands};
+use crate::cli::{CatalogAction, Cli, Commands, SkillClient};
 use crate::commands::{
     agent_skill_markdown, confirm_prompt, emit_error, handle_config_command, print_doctor_summary,
     run_mutating_action, run_sync, run_update_all, suggest_remediation,
@@ -44,15 +44,21 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Doctor => {
+        Commands::Doctor { check } => {
             let statuses = registry.detect_all().await;
+            let any_available = statuses.iter().any(|s| s.available);
+            let mut has_shadowing = false;
             if cli.json {
                 print_json_ok(statuses, config_warnings);
             } else {
                 print_doctor_human(&statuses, &config_warnings);
-                print_doctor_summary();
+                has_shadowing = print_doctor_summary();
             }
-            ExitCode::SUCCESS
+            if check && (!any_available || has_shadowing) {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
         }
         Commands::Search { query, r#in } => {
             let (candidates, mut warnings) = registry.search_all(&query, &r#in, &config).await;
@@ -202,9 +208,32 @@ async fn main() -> ExitCode {
             )
             .await
         }
-        Commands::Skill { out } => {
+        Commands::Skill { out, install } => {
             let skill_md = agent_skill_markdown();
-            if let Some(path) = out {
+            if let Some(client) = install {
+                let home = std::env::var_os("USERPROFILE")
+                    .or_else(|| std::env::var_os("HOME"))
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| std::path::PathBuf::from("."));
+                let dest = match client {
+                    SkillClient::Opencode => home.join(".config").join("opencode").join("skills").join("blazy").join("SKILL.md"),
+                    SkillClient::Claude => home.join(".claude").join("skills").join("blazy").join("SKILL.md"),
+                    SkillClient::Cursor => home.join(".cursor").join("skills").join("blazy").join("SKILL.md"),
+                    SkillClient::Antigravity => home.join(".gemini").join("antigravity").join("skills").join("blazy").join("SKILL.md"),
+                };
+                if let Some(parent) = dest.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Err(err) = std::fs::write(&dest, skill_md) {
+                    emit_error(cli.json, "SKILL_INSTALL_FAILED", &err.to_string(), None);
+                    return ExitCode::FAILURE;
+                }
+                if cli.json {
+                    print_json_ok(serde_json::json!({ "installed": dest.display().to_string() }), config_warnings);
+                } else {
+                    println!("Installed blazy skill to {}", dest.display());
+                }
+            } else if let Some(path) = out {
                 if let Err(err) = std::fs::write(&path, skill_md) {
                     emit_error(cli.json, "SKILL_WRITE_FAILED", &err.to_string(), None);
                     return ExitCode::FAILURE;
@@ -419,6 +448,45 @@ async fn main() -> ExitCode {
                 }
                 Err(err) => {
                     emit_error(cli.json, "RUN_PLAN_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::Tool { alias, args } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            match runner::plan_ephemeral_run(&alias, &args, &cwd) {
+                Ok(plan) => {
+                    match providers::exec::run_command(&plan.command, &plan.args, config.action_timeout_secs).await {
+                        Ok(out) => {
+                            if cli.json {
+                                print_json_ok(
+                                    serde_json::json!({
+                                        "plan": plan,
+                                        "exit_code": out.exit_code,
+                                        "stdout": out.stdout,
+                                        "stderr": out.stderr,
+                                        "duration_ms": out.duration_ms
+                                    }),
+                                    config_warnings,
+                                );
+                            } else {
+                                if !out.stdout.trim().is_empty() {
+                                    println!("{}", out.stdout.trim_end());
+                                }
+                                if !out.stderr.trim().is_empty() {
+                                    eprintln!("{}", out.stderr.trim_end());
+                                }
+                            }
+                            if out.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+                        }
+                        Err(err) => {
+                            emit_error(cli.json, "TOOL_FAILED", &err, None);
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                Err(err) => {
+                    emit_error(cli.json, "TOOL_PLAN_FAILED", &err, None);
                     ExitCode::FAILURE
                 }
             }

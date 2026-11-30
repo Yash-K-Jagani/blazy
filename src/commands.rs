@@ -311,7 +311,7 @@ pub fn prompt_choice(prompt: &str, max: usize) -> Option<usize> {
     trimmed.parse::<usize>().ok().filter(|&n| n <= max)
 }
 
-pub fn print_doctor_summary() {
+pub fn print_doctor_summary() -> bool {
     let ((_, _), source) = BlazyConfig::load_with_source();
     println!();
     match source {
@@ -335,7 +335,9 @@ pub fn print_doctor_summary() {
             "Shadowing detected on PATH for: {} (run `blazy which <cmd>` for details)",
             shadowed_cmds.join(", ")
         );
+        return true;
     }
+    false
 }
 
 pub fn emit_error(json: bool, code: &str, message: &str, remediation: Option<String>) {
