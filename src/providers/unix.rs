@@ -1,6 +1,6 @@
 use crate::model::{
     ActionKind, ExecutionPlan, InstalledPackage, PackageCandidate, PackageTarget,
-    ProviderCapabilities, ProviderId,
+    ProviderCapabilities, ProviderId, ProviderStatus,
 };
 use crate::providers::exec::{find_executable, run_command};
 use crate::providers::{score_match, Provider};
@@ -12,6 +12,10 @@ pub enum UnixKind {
     Apt,
     Pacman,
     Dnf,
+    Nix,
+    Mise,
+    Flatpak,
+    Snap,
 }
 
 pub struct UnixProvider {
@@ -25,6 +29,10 @@ impl UnixKind {
             UnixKind::Apt => ProviderId::Apt,
             UnixKind::Pacman => ProviderId::Pacman,
             UnixKind::Dnf => ProviderId::Dnf,
+            UnixKind::Nix => ProviderId::Nix,
+            UnixKind::Mise => ProviderId::Mise,
+            UnixKind::Flatpak => ProviderId::Flatpak,
+            UnixKind::Snap => ProviderId::Snap,
         }
     }
 
@@ -34,6 +42,10 @@ impl UnixKind {
             UnixKind::Apt => "APT (Debian/Ubuntu)",
             UnixKind::Pacman => "Pacman (Arch)",
             UnixKind::Dnf => "DNF (Fedora/RHEL)",
+            UnixKind::Nix => "Nix (profiles)",
+            UnixKind::Mise => "mise (polyglot runtime manager)",
+            UnixKind::Flatpak => "Flatpak",
+            UnixKind::Snap => "Snapcraft",
         }
     }
 
@@ -43,11 +55,18 @@ impl UnixKind {
             UnixKind::Apt => "apt-get",
             UnixKind::Pacman => "pacman",
             UnixKind::Dnf => "dnf",
+            UnixKind::Nix => "nix",
+            UnixKind::Mise => "mise",
+            UnixKind::Flatpak => "flatpak",
+            UnixKind::Snap => "snap",
         }
     }
 
     fn needs_elevation(self) -> bool {
-        !matches!(self, UnixKind::Brew)
+        matches!(
+            self,
+            UnixKind::Apt | UnixKind::Pacman | UnixKind::Dnf | UnixKind::Snap
+        )
     }
 }
 
@@ -67,12 +86,16 @@ impl Provider for UnixProvider {
             UnixKind::Apt => &["apt-get"],
             UnixKind::Pacman => &["pacman"],
             UnixKind::Dnf => &["dnf"],
+            UnixKind::Nix => &["nix"],
+            UnixKind::Mise => &["mise"],
+            UnixKind::Flatpak => &["flatpak"],
+            UnixKind::Snap => &["snap"],
         }
     }
 
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
-            supports_search: true,
+            supports_search: !matches!(self.kind, UnixKind::Mise),
             supports_list: true,
             supports_update_all: true,
             supports_json: false,
@@ -113,6 +136,61 @@ impl Provider for UnixProvider {
                     return Ok(Vec::new());
                 }
                 Ok(parse_dnf_search(&out.stdout, query))
+            }
+            UnixKind::Nix => {
+                let bin = find_executable(&["nix"]).ok_or_else(|| "nix not found".to_string())?;
+                let out = run_command(
+                    &bin,
+                    &["search".into(), "nixpkgs".into(), query.into(), "--json".into()],
+                    timeout_secs,
+                )
+                .await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&out.stdout) else {
+                    return Ok(Vec::new());
+                };
+                Ok(map
+                    .into_iter()
+                    .take(15)
+                    .map(|(attr, val)| {
+                        let name = val
+                            .get("pname")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_else(|| attr.rsplit('.').next().unwrap_or(&attr))
+                            .to_string();
+                        let version = val.get("version").and_then(|v| v.as_str()).map(ToString::to_string);
+                        let desc = val.get("description").and_then(|v| v.as_str()).map(ToString::to_string);
+                        let (exact_match, score) = score_match(&name, &name, query, 82);
+                        PackageCandidate {
+                            provider: ProviderId::Nix,
+                            id: name.clone(),
+                            name,
+                            version,
+                            description: desc,
+                            exact_match,
+                            score,
+                        }
+                    })
+                    .collect())
+            }
+            UnixKind::Mise => Ok(Vec::new()),
+            UnixKind::Flatpak => {
+                let bin = find_executable(&["flatpak"]).ok_or_else(|| "flatpak not found".to_string())?;
+                let out = run_command(&bin, &["search".into(), query.into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_flatpak_search(&out.stdout, query))
+            }
+            UnixKind::Snap => {
+                let bin = find_executable(&["snap"]).ok_or_else(|| "snap not found".to_string())?;
+                let out = run_command(&bin, &["find".into(), query.into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_snap_find(&out.stdout, query))
             }
         }
     }
@@ -211,6 +289,82 @@ impl Provider for UnixProvider {
                     })
                     .collect())
             }
+            UnixKind::Nix => {
+                let bin = find_executable(&["nix"]).ok_or_else(|| "nix not found".to_string())?;
+                let out = run_command(&bin, &["profile".into(), "list".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(out
+                    .stdout
+                    .lines()
+                    .filter_map(|line| {
+                        let cols: Vec<&str> = line.split_whitespace().collect();
+                        let name = cols.last()?.split('#').last()?;
+                        Some(InstalledPackage {
+                            provider: ProviderId::Nix,
+                            id: name.to_string(),
+                            name: name.to_string(),
+                            version: None,
+                        })
+                    })
+                    .collect())
+            }
+            UnixKind::Mise => {
+                let bin = find_executable(&["mise"]).ok_or_else(|| "mise not found".to_string())?;
+                let out = run_command(&bin, &["ls".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_mise_ls(&out.stdout))
+            }
+            UnixKind::Flatpak => {
+                let bin = find_executable(&["flatpak"]).ok_or_else(|| "flatpak not found".to_string())?;
+                let out = run_command(&bin, &["list".into(), "--app".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(out
+                    .stdout
+                    .lines()
+                    .filter_map(|line| {
+                        let cols: Vec<&str> = line.split('\t').collect();
+                        if cols.len() >= 2 {
+                            Some(InstalledPackage {
+                                provider: ProviderId::Flatpak,
+                                id: cols[1].trim().to_string(),
+                                name: cols[0].trim().to_string(),
+                                version: cols.get(2).map(|v| v.trim().to_string()),
+                            })
+                        } else {
+                            None
+                        }
+                    })
+                    .collect())
+            }
+            UnixKind::Snap => {
+                let bin = find_executable(&["snap"]).ok_or_else(|| "snap not found".to_string())?;
+                let out = run_command(&bin, &["list".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(out
+                    .stdout
+                    .lines()
+                    .skip(1)
+                    .filter_map(|line| {
+                        let mut cols = line.split_whitespace();
+                        let name = cols.next()?;
+                        let ver = cols.next().map(ToString::to_string);
+                        Some(InstalledPackage {
+                            provider: ProviderId::Snap,
+                            id: name.to_string(),
+                            name: name.to_string(),
+                            version: ver,
+                        })
+                    })
+                    .collect())
+            }
         }
     }
 
@@ -277,6 +431,70 @@ impl Provider for UnixProvider {
                 }
                 ("sudo".to_string(), args)
             }
+            UnixKind::Nix => {
+                let cmd = find_executable(&["nix"]).unwrap_or_else(|| "nix".to_string());
+                let args = match action {
+                    ActionKind::Add => vec!["profile".into(), "install".into(), format!("nixpkgs#{}", target.name)],
+                    ActionKind::Remove => vec!["profile".into(), "remove".into(), target.name.clone()],
+                    ActionKind::Update => {
+                        if target.name == "*" {
+                            vec!["profile".into(), "upgrade".into(), "--all".into()]
+                        } else {
+                            vec!["profile".into(), "upgrade".into(), target.name.clone()]
+                        }
+                    }
+                };
+                (cmd, args)
+            }
+            UnixKind::Mise => {
+                let cmd = find_executable(&["mise"]).unwrap_or_else(|| "mise".to_string());
+                let spec = match &target.version {
+                    Some(v) => format!("{}@{v}", target.name),
+                    None => target.name.clone(),
+                };
+                let args = match action {
+                    ActionKind::Add => vec!["use".into(), "-g".into(), spec],
+                    ActionKind::Remove => vec!["uninstall".into(), target.name.clone()],
+                    ActionKind::Update => {
+                        if target.name == "*" {
+                            vec!["upgrade".into()]
+                        } else {
+                            vec!["upgrade".into(), target.name.clone()]
+                        }
+                    }
+                };
+                (cmd, args)
+            }
+            UnixKind::Flatpak => {
+                let cmd = find_executable(&["flatpak"]).unwrap_or_else(|| "flatpak".to_string());
+                let args = match action {
+                    ActionKind::Add => vec!["install".into(), "-y".into(), target.name.clone()],
+                    ActionKind::Remove => vec!["uninstall".into(), "-y".into(), target.name.clone()],
+                    ActionKind::Update => {
+                        if target.name == "*" {
+                            vec!["update".into(), "-y".into()]
+                        } else {
+                            vec!["update".into(), "-y".into(), target.name.clone()]
+                        }
+                    }
+                };
+                (cmd, args)
+            }
+            UnixKind::Snap => {
+                let mut args = vec![bin.to_string()];
+                match action {
+                    ActionKind::Add => args.extend(["install".into(), target.name.clone()]),
+                    ActionKind::Remove => args.extend(["remove".into(), target.name.clone()]),
+                    ActionKind::Update => {
+                        if target.name == "*" {
+                            args.push("refresh".into());
+                        } else {
+                            args.extend(["refresh".into(), target.name.clone()]);
+                        }
+                    }
+                }
+                ("sudo".to_string(), args)
+            }
         };
 
         Ok(ExecutionPlan {
@@ -287,7 +505,7 @@ impl Provider for UnixProvider {
             args,
             requires_elevation: self.kind.needs_elevation(),
             reversible: true,
-            notes: vec![format!("Cross-platform {} provider", self.display_name())],
+            notes: vec![format!("{} provider", self.display_name())],
         })
     }
 }
@@ -339,7 +557,6 @@ pub fn parse_pacman_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
         if line.starts_with(' ') || line.trim().is_empty() {
             continue;
         }
-        // Format: `extra/ripgrep 14.1.1-1`
         let mut cols = line.split_whitespace();
         let Some(repo_name) = cols.next() else { continue };
         let name = repo_name.split('/').nth(1).unwrap_or(repo_name);
@@ -382,6 +599,75 @@ fn parse_dnf_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
         .collect()
 }
 
+pub fn parse_flatpak_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let cols: Vec<&str> = line.split('\t').collect();
+            if cols.len() < 3 {
+                return None;
+            }
+            let name = cols[0].trim();
+            let desc = cols[1].trim();
+            let id = cols[2].trim();
+            let (exact_match, score) = score_match(id, name, query, 76);
+            Some(PackageCandidate {
+                provider: ProviderId::Flatpak,
+                id: id.to_string(),
+                name: name.to_string(),
+                version: cols.get(3).map(|v| v.trim().to_string()),
+                description: Some(desc.to_string()),
+                exact_match,
+                score,
+            })
+        })
+        .collect()
+}
+
+pub fn parse_snap_find(stdout: &str, query: &str) -> Vec<PackageCandidate> {
+    stdout
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() < 2 {
+                return None;
+            }
+            let name = cols[0];
+            let version = cols[1];
+            let (exact_match, score) = score_match(name, name, query, 76);
+            Some(PackageCandidate {
+                provider: ProviderId::Snap,
+                id: name.to_string(),
+                name: name.to_string(),
+                version: Some(version.to_string()),
+                description: None,
+                exact_match,
+                score,
+            })
+        })
+        .collect()
+}
+
+pub fn parse_mise_ls(stdout: &str) -> Vec<InstalledPackage> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() >= 2 && cols[0] != "Tool" {
+                Some(InstalledPackage {
+                    provider: ProviderId::Mise,
+                    id: cols[0].to_string(),
+                    name: cols[0].to_string(),
+                    version: Some(cols[1].to_string()),
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,5 +688,24 @@ mod tests {
         let p = parse_pacman_search(pac, "ripgrep");
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].version.as_deref(), Some("14.1.1-1"));
+    }
+
+    #[test]
+    fn parses_flatpak_snap_and_mise_outputs() {
+        let fp = "GIMP\tCreate images\torg.gimp.GIMP\t2.10\n";
+        let f = parse_flatpak_search(fp, "gimp");
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].id, "org.gimp.GIMP");
+
+        let sn = "Name   Version   Publisher  Notes  Summary\nripgrep 14.1.1   user       -      Search tool\n";
+        let s = parse_snap_find(sn, "ripgrep");
+        assert_eq!(s.len(), 1);
+        assert!(s[0].exact_match);
+
+        let ms = "node  22.11.0  ~/.config/mise/config.toml\npython  3.12.7\n";
+        let m = parse_mise_ls(ms);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0].name, "node");
+        assert_eq!(m[0].version.as_deref(), Some("22.11.0"));
     }
 }

@@ -20,6 +20,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub no_color: bool,
 
+    /// Suppress informational headers and warnings in human output
+    #[arg(short = 'q', long, global = true)]
+    pub quiet: bool,
+
     /// Skip interactive confirmation prompts
     #[arg(short = 'y', long, global = true)]
     pub yes: bool,

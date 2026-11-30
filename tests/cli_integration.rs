@@ -128,11 +128,22 @@ fn cli_json_doctor_schema_contract() {
     assert_eq!(json["schema_version"], "1.0");
     assert_eq!(json["ok"], true);
     let providers = json["data"].as_array().expect("providers array");
-    assert_eq!(providers.len(), 22);
+    assert_eq!(providers.len(), 26);
     for p in providers {
         assert!(p["id"].is_string());
         assert!(p["display_name"].is_string());
         assert!(p["available"].is_boolean());
         assert!(p["capabilities"].is_object());
     }
+}
+
+#[test]
+fn cli_quiet_flag_accepted_globally() {
+    let out = Command::new(blazy_bin())
+        .args(["--quiet", "catalog", "list"])
+        .output()
+        .expect("failed to run blazy --quiet catalog list");
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("ripgrep"));
 }

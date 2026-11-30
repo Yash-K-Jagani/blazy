@@ -14,6 +14,10 @@ pub enum ProviderId {
     Apt,
     Pacman,
     Dnf,
+    Nix,
+    Mise,
+    Flatpak,
+    Snap,
     Npm,
     Pnpm,
     Yarn,
@@ -32,7 +36,7 @@ pub enum ProviderId {
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 22] = [
+    pub const ALL: [ProviderId; 26] = [
         ProviderId::Scoop,
         ProviderId::Winget,
         ProviderId::Choco,
@@ -40,6 +44,10 @@ impl ProviderId {
         ProviderId::Apt,
         ProviderId::Pacman,
         ProviderId::Dnf,
+        ProviderId::Nix,
+        ProviderId::Mise,
+        ProviderId::Flatpak,
+        ProviderId::Snap,
         ProviderId::Pnpm,
         ProviderId::Npm,
         ProviderId::Yarn,
@@ -66,6 +74,10 @@ impl ProviderId {
             ProviderId::Apt => "apt",
             ProviderId::Pacman => "pacman",
             ProviderId::Dnf => "dnf",
+            ProviderId::Nix => "nix",
+            ProviderId::Mise => "mise",
+            ProviderId::Flatpak => "flatpak",
+            ProviderId::Snap => "snap",
             ProviderId::Npm => "npm",
             ProviderId::Pnpm => "pnpm",
             ProviderId::Yarn => "yarn",
@@ -93,6 +105,10 @@ impl ProviderId {
             | ProviderId::Apt
             | ProviderId::Pacman
             | ProviderId::Dnf
+            | ProviderId::Nix
+            | ProviderId::Mise
+            | ProviderId::Flatpak
+            | ProviderId::Snap
             | ProviderId::Github => ProviderCategory::System,
             ProviderId::Npm | ProviderId::Pnpm | ProviderId::Yarn | ProviderId::Bun | ProviderId::Deno => {
                 ProviderCategory::Node
@@ -127,6 +143,10 @@ impl FromStr for ProviderId {
             "apt" | "apt-get" => Ok(ProviderId::Apt),
             "pacman" => Ok(ProviderId::Pacman),
             "dnf" => Ok(ProviderId::Dnf),
+            "nix" => Ok(ProviderId::Nix),
+            "mise" | "rtx" => Ok(ProviderId::Mise),
+            "flatpak" => Ok(ProviderId::Flatpak),
+            "snap" => Ok(ProviderId::Snap),
             "npm" => Ok(ProviderId::Npm),
             "pnpm" => Ok(ProviderId::Pnpm),
             "yarn" => Ok(ProviderId::Yarn),

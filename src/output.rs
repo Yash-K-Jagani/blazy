@@ -7,9 +7,18 @@ use std::io::IsTerminal;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static FORCE_NO_COLOR: AtomicBool = AtomicBool::new(false);
+static QUIET_MODE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_no_color(no_color: bool) {
     FORCE_NO_COLOR.store(no_color, Ordering::Relaxed);
+}
+
+pub fn set_quiet(quiet: bool) {
+    QUIET_MODE.store(quiet, Ordering::Relaxed);
+}
+
+pub fn is_quiet() -> bool {
+    QUIET_MODE.load(Ordering::Relaxed)
 }
 
 pub fn stdout_is_tty() -> bool {
@@ -202,7 +211,7 @@ pub fn print_result_human(res: &ActionResult) {
 }
 
 fn print_warnings(warnings: &[String]) {
-    if !warnings.is_empty() {
+    if !is_quiet() && !warnings.is_empty() {
         eprintln!();
         for w in warnings {
             eprintln!("warning: {w}");

@@ -23,7 +23,7 @@ use crate::manifest::Manifest;
 use crate::model::ActionKind;
 use crate::output::{
     print_doctor_human, print_json_ok, print_list_human, print_outdated_human, print_plan_human,
-    print_result_human, print_search_human, set_no_color, stdin_is_tty,
+    print_result_human, print_search_human, set_no_color, set_quiet, stdin_is_tty,
 };
 use crate::providers::ProviderRegistry;
 use clap::{CommandFactory, Parser};
@@ -34,6 +34,7 @@ use std::process::ExitCode;
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     set_no_color(cli.no_color);
+    set_quiet(cli.quiet);
     let (config, config_warnings) = BlazyConfig::load();
     let registry = ProviderRegistry::new();
 

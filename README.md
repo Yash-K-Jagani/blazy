@@ -42,7 +42,7 @@ blazy run --keep ruff ruff -- --version
 blazy tool ruff -- check .            # Instant reuse from cache
 ```
 
-### 2. One-Command Install, Outdated & Update Across 22 Managers
+### 2. One-Command Install, Outdated & Update Across 26 Managers
 ```powershell
 blazy config prefer scoop winget npm bun uv cargo
 blazy install rg                      # Resolves scoop:ripgrep / winget:BurntSushi.ripgrep.MSVC / apt:ripgrep
@@ -73,7 +73,7 @@ blazy mcp                             # Stdio MCP server (apply_plan defaults to
 
 | Capability | `blazy` | `scoop` / `winget` / `brew` | `mise` / `asdf` | `nix` |
 | :--- | :---: | :---: | :---: | :---: |
-| Unifies 22 existing OS + language managers | **Yes** | Single ecosystem | Language runtimes | Own store |
+| Unifies 26 existing OS + language managers | **Yes** | Single ecosystem | Language runtimes | Own store |
 | Cross-provider `which --fix` & `audit` | **Yes** | No | No | No |
 | Ephemeral `run` + `--keep` alias | **Yes** | No | No | `nix run` |
 | Native `--json`, `--ndjson`, & `mcp` server | **Yes** | Partial / No | Partial | Partial |

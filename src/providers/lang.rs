@@ -322,47 +322,14 @@ impl Provider for LangProvider {
                 if !out.success() {
                     return Ok(Vec::new());
                 }
-                Ok(out
-                    .stdout
-                    .lines()
-                    .filter_map(|line| {
-                        let cols: Vec<&str> = line.split_whitespace().collect();
-                        if cols.len() >= 2 && cols[0].contains('/') {
-                            Some(InstalledPackage {
-                                provider: ProviderId::Composer,
-                                id: cols[0].to_string(),
-                                name: cols[0].to_string(),
-                                version: Some(cols[1].to_string()),
-                            })
-                        } else {
-                            None
-                        }
-                    })
-                    .collect())
+                Ok(parse_composer_show(&out.stdout))
             }
             LangKind::Luarocks => {
                 let out = run_command(&bin, &["list".into(), "--porcelain".into()], timeout_secs).await?;
                 if !out.success() {
                     return Ok(Vec::new());
                 }
-                Ok(out
-                    .stdout
-                    .lines()
-                    .filter_map(|line| {
-                        let mut cols = line.split('\t');
-                        let name = cols.next()?.trim();
-                        if name.is_empty() {
-                            return None;
-                        }
-                        let ver = cols.next().map(|v| v.trim().to_string());
-                        Some(InstalledPackage {
-                            provider: ProviderId::Luarocks,
-                            id: name.to_string(),
-                            name: name.to_string(),
-                            version: ver,
-                        })
-                    })
-                    .collect())
+                Ok(parse_luarocks_porcelain(&out.stdout))
             }
             LangKind::Dart => {
                 let out = run_command(&bin, &["pub".into(), "global".into(), "list".into()], timeout_secs).await?;
@@ -586,6 +553,45 @@ pub fn parse_dart_pub_list(stdout: &str) -> Vec<InstalledPackage> {
         .collect()
 }
 
+pub fn parse_composer_show(stdout: &str) -> Vec<InstalledPackage> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() >= 2 && cols[0].contains('/') {
+                Some(InstalledPackage {
+                    provider: ProviderId::Composer,
+                    id: cols[0].to_string(),
+                    name: cols[0].to_string(),
+                    version: Some(cols[1].to_string()),
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+pub fn parse_luarocks_porcelain(stdout: &str) -> Vec<InstalledPackage> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split('\t');
+            let name = cols.next()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let ver = cols.next().map(|v| v.trim().to_string());
+            Some(InstalledPackage {
+                provider: ProviderId::Luarocks,
+                id: name.to_string(),
+                name: name.to_string(),
+                version: ver,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,5 +607,19 @@ mod tests {
         assert_eq!(darts.len(), 2);
         assert_eq!(darts[0].name, "fvm");
         assert_eq!(darts[0].version.as_deref(), Some("3.2.1"));
+    }
+
+    #[test]
+    fn parses_composer_and_luarocks_outputs() {
+        let comp = parse_composer_show("laravel/installer v5.8.0 Laravel installer\nignored line\n");
+        assert_eq!(comp.len(), 1);
+        assert_eq!(comp[0].id, "laravel/installer");
+        assert_eq!(comp[0].version.as_deref(), Some("v5.8.0"));
+
+        let rocks = parse_luarocks_porcelain("luasocket\t3.1.0-1\tinstalled\t/usr/lib\n");
+        assert_eq!(rocks.len(), 1);
+        assert_eq!(rocks[0].name, "luasocket");
+        assert_eq!(rocks[0].version.as_deref(), Some("3.1.0-1"));
+        assert!(parse_luarocks_porcelain("").is_empty());
     }
 }

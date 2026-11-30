@@ -2,6 +2,13 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.2.2] - 2026-11-30
+
+### Added
+- **4 New Providers (26 total):** `nix`, `mise`, `flatpak`, and `snap` with search/list/plan support and parser tests.
+- **Global `--quiet` (`-q`) Flag:** Suppresses informational warnings in human output mode.
+- **Tests & Docs:** Added `composer`/`luarocks` parser helpers + tests in `src/providers/lang.rs`, expanded `docs/mcp.md` with JSON-RPC examples for all 8 MCP tools, and set `homepage` in `Cargo.toml`.
+
 ## [0.2.1] - 2026-11-30
 
 ### Added
