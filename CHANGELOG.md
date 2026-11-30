@@ -2,6 +2,13 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.2.1] - 2026-11-30
+
+### Added
+- **CLI & MCP:** `blazy tool <alias>`, `blazy doctor --check`, `blazy skill --install <opencode|claude|cursor|antigravity>`, `--no-color`, `blazy which --fix --apply -y`, and MCP `apply_plan` defaulting to `dry_run: true`.
+- **Integration & Parser Tests:** Added `tests/cli_integration.rs` (including `--json doctor` 22-provider schema contract) and expanded unit tests in `scoop.rs`, `choco.rs`, `node.rs`, and `python.rs`.
+- **Release & Docs:** `SHA256SUMS.txt` generation and verification in `install.ps1`, `install.sh`, `llms.txt`, `docs/commands.md`, `docs/mcp.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, and Winget/Homebrew packaging.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
