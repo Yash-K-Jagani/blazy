@@ -39,6 +39,7 @@ pub async fn run_stdio_server(
     let stdin = tokio::io::stdin();
     let mut stdout = tokio::io::stdout();
     let mut lines = BufReader::new(stdin).lines();
+    let mut cached_providers: Option<Vec<crate::model::ProviderStatus>> = None;
 
     while let Some(line) = lines
         .next_line()
@@ -72,7 +73,15 @@ pub async fn run_stdio_server(
             continue;
         };
 
-        let resp = handle_request(id, &req.method, req.params, &registry, &config).await;
+        let resp = handle_request(
+            id,
+            &req.method,
+            req.params,
+            &registry,
+            &config,
+            &mut cached_providers,
+        )
+        .await;
         write_response(&mut stdout, &resp).await?;
     }
 
@@ -99,6 +108,7 @@ async fn handle_request(
     params: Value,
     registry: &ProviderRegistry,
     config: &BlazyConfig,
+    cached_providers: &mut Option<Vec<crate::model::ProviderStatus>>,
 ) -> JsonRpcResponse {
     match method {
         "initialize" => JsonRpcResponse {
@@ -137,7 +147,7 @@ async fn handle_request(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let result = call_tool(name, args, registry, config).await;
+            let result = call_tool(name, args, registry, config, cached_providers).await;
             JsonRpcResponse {
                 jsonrpc: "2.0",
                 id,
@@ -279,11 +289,16 @@ async fn call_tool(
     args: Value,
     registry: &ProviderRegistry,
     config: &BlazyConfig,
+    cached_providers: &mut Option<Vec<crate::model::ProviderStatus>>,
 ) -> Value {
     match name {
         "detect_providers" => {
-            let statuses = registry.detect_all().await;
-            mcp_ok(json!({ "providers": statuses }))
+            let refresh = args.get("refresh").and_then(|v| v.as_bool()).unwrap_or(false);
+            if refresh || cached_providers.is_none() {
+                *cached_providers = Some(registry.detect_all().await);
+            }
+            let statuses = cached_providers.as_ref().unwrap();
+            mcp_ok(json!({ "providers": statuses, "cached": !refresh }))
         }
         "search_packages" => {
             let Some(query) = args.get("query").and_then(|v| v.as_str()) else {
@@ -446,15 +461,16 @@ mod tests {
     async fn mcp_handles_initialize_and_tools_list() {
         let registry = ProviderRegistry::new();
         let config = BlazyConfig::default();
+        let mut cache = None;
 
-        let init = handle_request(json!(1), "initialize", json!({}), &registry, &config).await;
+        let init = handle_request(json!(1), "initialize", json!({}), &registry, &config, &mut cache).await;
         assert!(init.error.is_none());
         assert_eq!(
             init.result.unwrap()["serverInfo"]["name"],
             json!("blazy")
         );
 
-        let tools = handle_request(json!(2), "tools/list", json!({}), &registry, &config).await;
+        let tools = handle_request(json!(2), "tools/list", json!({}), &registry, &config, &mut cache).await;
         let arr = tools.result.unwrap()["tools"].as_array().unwrap().clone();
         assert_eq!(arr.len(), 8);
     }

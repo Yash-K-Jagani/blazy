@@ -44,6 +44,7 @@ async fn main() -> ExitCode {
                 print_json_ok(statuses, config_warnings);
             } else {
                 print_doctor_human(&statuses, &config_warnings);
+                print_doctor_summary();
             }
             ExitCode::SUCCESS
         }
@@ -684,8 +685,42 @@ async fn run_mutating_action(
     config_warnings: Vec<String>,
     registry: &ProviderRegistry,
 ) -> ExitCode {
+    let mut chosen_target = target.to_string();
+    let mut chosen_provider = provider;
+
+    if action == ActionKind::Add
+        && chosen_provider.is_none()
+        && !target.contains(':')
+        && !dry_run
+        && !json
+        && !ndjson
+        && !yes
+        && stdin_is_tty()
+        && catalog::lookup(target).is_none()
+    {
+        let (candidates, _) = registry.search_all(target, &[], config).await;
+        if candidates.len() > 1 && !candidates[0].exact_match {
+            let top: Vec<_> = candidates.into_iter().take(5).collect();
+            println!("Multiple matches found for '{target}':");
+            for (idx, c) in top.iter().enumerate() {
+                let ver = c.version.as_deref().unwrap_or("-");
+                println!("  [{}] {}:{} ({})", idx + 1, c.provider, c.id, ver);
+            }
+            println!("  [0] Cancel");
+            if let Some(pick) = prompt_choice("Select package [1]: ", top.len()) {
+                if pick == 0 {
+                    println!("Aborted.");
+                    return ExitCode::SUCCESS;
+                }
+                let selected = &top[pick - 1];
+                chosen_provider = Some(selected.provider);
+                chosen_target = selected.id.clone();
+            }
+        }
+    }
+
     let (plan, mut warnings) = match registry
-        .resolve_and_plan(action, target, provider, config)
+        .resolve_and_plan(action, &chosen_target, chosen_provider, config)
         .await
     {
         Ok(res) => res,
@@ -796,6 +831,47 @@ fn confirm_prompt(prompt: &str) -> bool {
         return false;
     }
     matches!(input.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+}
+
+fn prompt_choice(prompt: &str, max: usize) -> Option<usize> {
+    print!("{prompt}");
+    let _ = io::stdout().flush();
+    let mut input = String::new();
+    if io::stdin().read_line(&mut input).is_err() {
+        return None;
+    }
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Some(1);
+    }
+    trimmed.parse::<usize>().ok().filter(|&n| n <= max)
+}
+
+fn print_doctor_summary() {
+    let ((_, _), source) = BlazyConfig::load_with_source();
+    println!();
+    match source {
+        Some(p) => println!("Config:  {}", p.display()),
+        None => println!("Config:  built-in defaults (run `blazy config init` to customize)"),
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let ctx = runner::detect_project_context(&cwd);
+    if !ctx.markers.is_empty() {
+        println!("Project: {}", ctx.markers.join(", "));
+    }
+    let mut shadowed_cmds = Vec::new();
+    for cmd in ["cargo", "python", "node", "git", "uv"] {
+        let rep = diagnostics::inspect_which(cmd);
+        if rep.has_shadowing {
+            shadowed_cmds.push(cmd);
+        }
+    }
+    if !shadowed_cmds.is_empty() {
+        println!(
+            "Shadowing detected on PATH for: {} (run `blazy which <cmd>` for details)",
+            shadowed_cmds.join(", ")
+        );
+    }
 }
 
 fn emit_error(json: bool, code: &str, message: &str, remediation: Option<String>) {
@@ -994,7 +1070,7 @@ async fn run_sync(
     let mut plans = Vec::new();
     for entry in &missing {
         match registry
-            .resolve_and_plan(ActionKind::Add, &entry.target, Some(entry.provider), config)
+            .resolve_and_plan(ActionKind::Add, &entry.target, entry.provider, config)
             .await
         {
             Ok((plan, mut w)) => {

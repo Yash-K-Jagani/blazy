@@ -473,15 +473,53 @@ impl ProviderRegistry {
                     return Err("no available package managers found".to_string());
                 }
 
-                let (installed, list_warnings) = self.list_all(&[], config).await;
-                warnings.extend(list_warnings);
+                // Targeted lookup: check PATH owner + catalog mappings before scanning all providers
+                let mut targeted: Vec<ProviderId> = Vec::new();
+                if let Some(entry) = catalog::lookup(&target.name) {
+                    for m in entry.mappings {
+                        if !targeted.contains(&m.provider) {
+                            targeted.push(m.provider);
+                        }
+                    }
+                }
+                let which = crate::diagnostics::inspect_which(&target.name);
+                for m in &which.matches {
+                    if let Some(ref lp) = m.likely_provider {
+                        if let Ok(pid) = lp.parse::<ProviderId>() {
+                            if !targeted.contains(&pid) {
+                                targeted.push(pid);
+                            }
+                        }
+                    }
+                }
+
                 let q = target.name.to_ascii_lowercase();
-                let mut matches: Vec<InstalledPackage> = installed
-                    .into_iter()
-                    .filter(|p| {
-                        p.name.to_ascii_lowercase() == q || p.id.to_ascii_lowercase() == q
-                    })
-                    .collect();
+                let mut matches: Vec<InstalledPackage> = Vec::new();
+                if !targeted.is_empty() {
+                    let (fast_installed, fast_warnings) = self.list_all(&targeted, config).await;
+                    warnings.extend(fast_warnings);
+                    matches = fast_installed
+                        .into_iter()
+                        .filter(|p| {
+                            p.name.to_ascii_lowercase() == q
+                                || p.id.to_ascii_lowercase() == q
+                                || catalog::lookup(&p.name)
+                                    .map(|e| e.canonical == q || e.aliases.contains(&q.as_str()))
+                                    .unwrap_or(false)
+                        })
+                        .collect();
+                }
+
+                if matches.is_empty() {
+                    let (installed, list_warnings) = self.list_all(&[], config).await;
+                    warnings.extend(list_warnings);
+                    matches = installed
+                        .into_iter()
+                        .filter(|p| {
+                            p.name.to_ascii_lowercase() == q || p.id.to_ascii_lowercase() == q
+                        })
+                        .collect();
+                }
                 matches.sort_by_key(|p| priority_rank(p.provider, config));
 
                 if let Some(first) = matches.first() {

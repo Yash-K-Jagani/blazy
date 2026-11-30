@@ -1,3 +1,4 @@
+use crate::catalog;
 use crate::model::{ActionKind, InstalledPackage, PackageTarget, ProviderId};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -7,12 +8,14 @@ use std::str::FromStr;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Manifest {
     #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
     pub packages: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SyncEntry {
-    pub provider: ProviderId,
+    pub provider: Option<ProviderId>,
     pub target: String,
     pub action: ActionKind,
     pub already_installed: bool,
@@ -31,10 +34,6 @@ impl Manifest {
             .map_err(|e| format!("failed to serialize manifest: {e}"))?;
         std::fs::write(path, rendered)
             .map_err(|e| format!("failed to write manifest {}: {e}", path.display()))
-    }
-
-    pub fn from_installed(installed: &[InstalledPackage]) -> Self {
-        Self::from_installed_with_pin(installed, false)
     }
 
     pub fn from_installed_with_pin(installed: &[InstalledPackage], pin: bool) -> Self {
@@ -57,7 +56,10 @@ impl Manifest {
             list.sort();
             list.dedup();
         }
-        Self { packages }
+        Self {
+            tools: Vec::new(),
+            packages,
+        }
     }
 
     pub fn diff_against_installed(
@@ -65,12 +67,40 @@ impl Manifest {
         installed: &[InstalledPackage],
     ) -> Result<Vec<SyncEntry>, String> {
         let mut installed_set: HashSet<(ProviderId, String)> = HashSet::new();
+        let mut any_provider_names: HashSet<String> = HashSet::new();
+
         for pkg in installed {
-            installed_set.insert((pkg.provider, pkg.id.to_ascii_lowercase()));
-            installed_set.insert((pkg.provider, pkg.name.to_ascii_lowercase()));
+            let id_l = pkg.id.to_ascii_lowercase();
+            let name_l = pkg.name.to_ascii_lowercase();
+            installed_set.insert((pkg.provider, id_l.clone()));
+            installed_set.insert((pkg.provider, name_l.clone()));
+            any_provider_names.insert(id_l.clone());
+            any_provider_names.insert(name_l.clone());
+            if let Some(entry) = catalog::lookup(&pkg.name).or_else(|| catalog::lookup(&pkg.id)) {
+                any_provider_names.insert(entry.canonical.to_string());
+                for alias in entry.aliases {
+                    any_provider_names.insert((*alias).to_string());
+                }
+            }
         }
 
         let mut entries = Vec::new();
+        for tool in &self.tools {
+            let parsed = PackageTarget::parse(tool)?;
+            let name_l = parsed.name.to_ascii_lowercase();
+            let canonical_l = catalog::lookup(&name_l)
+                .map(|e| e.canonical.to_string())
+                .unwrap_or_else(|| name_l.clone());
+            let already_installed =
+                any_provider_names.contains(&name_l) || any_provider_names.contains(&canonical_l);
+            entries.push(SyncEntry {
+                provider: parsed.explicit_provider,
+                target: tool.clone(),
+                action: ActionKind::Add,
+                already_installed,
+            });
+        }
+
         for (provider_key, specs) in &self.packages {
             let provider = ProviderId::from_str(provider_key)?;
             for spec in specs {
@@ -78,7 +108,7 @@ impl Manifest {
                 let already_installed =
                     installed_set.contains(&(provider, parsed.name.to_ascii_lowercase()));
                 entries.push(SyncEntry {
-                    provider,
+                    provider: Some(provider),
                     target: spec.clone(),
                     action: ActionKind::Add,
                     already_installed,
@@ -90,9 +120,11 @@ impl Manifest {
 
     pub fn starter() -> Self {
         let mut packages = BTreeMap::new();
-        packages.insert("scoop".to_string(), vec!["ripgrep".to_string(), "fd".to_string()]);
         packages.insert("uv".to_string(), vec!["ruff".to_string()]);
-        Self { packages }
+        Self {
+            tools: vec!["ripgrep".to_string(), "fd".to_string()],
+            packages,
+        }
     }
 }
 
@@ -103,8 +135,10 @@ mod tests {
     #[test]
     fn parses_manifest_and_computes_diff() {
         let toml_str = r#"
+tools = ["ripgrep", "jq"]
+
 [packages]
-scoop = ["ripgrep", "fd@10.2.0"]
+scoop = ["fd@10.2.0"]
 uv = ["ruff"]
 "#;
         let manifest: Manifest = toml::from_str(toml_str).unwrap();
@@ -116,8 +150,9 @@ uv = ["ruff"]
         }];
 
         let diff = manifest.diff_against_installed(&installed).unwrap();
-        assert_eq!(diff.len(), 3);
+        assert_eq!(diff.len(), 4);
         assert!(diff.iter().any(|d| d.target == "ripgrep" && d.already_installed));
+        assert!(diff.iter().any(|d| d.target == "jq" && !d.already_installed && d.provider.is_none()));
         assert!(diff.iter().any(|d| d.target == "fd@10.2.0" && !d.already_installed));
         assert!(diff.iter().any(|d| d.target == "ruff" && !d.already_installed));
     }
@@ -138,8 +173,8 @@ uv = ["ruff"]
                 version: None,
             },
         ];
-        let m = Manifest::from_installed(&installed);
-        assert_eq!(m.packages.get("uv").unwrap(), &vec!["ruff".to_string()]);
+        let m = Manifest::from_installed_with_pin(&installed, true);
+        assert_eq!(m.packages.get("uv").unwrap(), &vec!["ruff@0.9.0".to_string()]);
         assert_eq!(m.packages.get("scoop").unwrap(), &vec!["git".to_string()]);
     }
 }
