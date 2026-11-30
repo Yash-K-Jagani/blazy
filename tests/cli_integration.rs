@@ -147,3 +147,15 @@ fn cli_quiet_flag_accepted_globally() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("ripgrep"));
 }
+
+#[test]
+fn cli_plan_nonexistent_returns_package_not_found() {
+    let out = Command::new(blazy_bin())
+        .args(["--json", "plan", "install", "zzzqqq-no-such-pkg-12345"])
+        .output()
+        .expect("failed to run blazy --json plan install nonexistent");
+    assert!(!out.status.success());
+    let json: Value = serde_json::from_slice(&out.stdout).expect("valid error json");
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["error"]["code"], "PACKAGE_NOT_FOUND");
+}

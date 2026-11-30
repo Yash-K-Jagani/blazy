@@ -69,6 +69,12 @@ $asset = $rel.assets | Where-Object {{ $_.name -match 'windows|win64|x86_64.*\\.
 if (-not $asset) {{ throw 'No matching Windows release asset found' }}; \
 $dest = Join-Path $env:USERPROFILE '.local\\bin'; New-Item -ItemType Directory -Force -Path $dest | Out-Null; \
 $tmp = Join-Path $env:TEMP $asset.name; Invoke-WebRequest $asset.browser_download_url -OutFile $tmp; \
+$sumAsset = $rel.assets | Where-Object {{ $_.name -match 'SHA256SUMS|sha256' }} | Select-Object -First 1; \
+if ($sumAsset) {{ \
+  $sumFile = Join-Path $env:TEMP $sumAsset.name; Invoke-WebRequest $sumAsset.browser_download_url -OutFile $sumFile; \
+  $line = Get-Content $sumFile | Where-Object {{ $_ -match [regex]::Escape($asset.name) }} | Select-Object -First 1; \
+  if ($line) {{ $exp = ($line -split '\\s+')[0].ToLowerInvariant(); $act = (Get-FileHash $tmp -Algorithm SHA256).Hash.ToLowerInvariant(); if ($act -ne $exp) {{ throw \"SHA256 mismatch: expected $exp, got $act\" }}; Write-Output \"Verified SHA256: $act\" }} \
+}}; \
 if ($tmp -like '*.zip') {{ Expand-Archive $tmp -DestinationPath $dest -Force }} else {{ Copy-Item $tmp $dest -Force }}; \
 Write-Output \"Installed $($asset.name) to $dest\""
                     );
@@ -81,7 +87,7 @@ Write-Output \"Installed $($asset.name) to $dest\""
                         requires_elevation: false,
                         reversible: false,
                         notes: vec![format!(
-                            "Downloads matching release asset from github.com/{repo} into ~/.local/bin"
+                            "Downloads release asset from https://github.com/{repo}/releases/{tag_path} into ~/.local/bin, verifies SHA256 if published (unmanaged, non-reversible)"
                         )],
                     })
                 } else {
@@ -98,7 +104,7 @@ test -n \"$url\" && mkdir -p \"$HOME/.local/bin\" && curl -fsSL \"$url\" | tar -
                         requires_elevation: false,
                         reversible: false,
                         notes: vec![format!(
-                            "Downloads matching release tarball from github.com/{repo} into ~/.local/bin"
+                            "Downloads release tarball from https://github.com/{repo}/releases/{tag_path} into ~/.local/bin (unmanaged, non-reversible)"
                         )],
                     })
                 }

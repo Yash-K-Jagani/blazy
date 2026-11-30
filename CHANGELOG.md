@@ -2,6 +2,13 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.2.3] - 2026-11-30
+
+### Fixed
+- **Scoop `WARN` Bug:** `scoop search` returning `WARN  No matches found.` is no longer parsed as a real package; missing targets now fail cleanly with `PACKAGE_NOT_FOUND`.
+- **Search & MCP Context Control:** Added `--limit <N>` (default `20`) and `--all` to `blazy search`, and capped MCP `search_packages` to 20 results by default.
+- **GitHub Provider & UX Polish:** Added SHA256 verification to `github:` Windows plans, aligned `blazy run --keep` hint with `blazy tool`, and documented `check_outdated` fields + `history` scope.
+
 ## [0.2.2] - 2026-11-30
 
 ### Added

@@ -189,10 +189,15 @@ pub async fn run_mutating_action(
     {
         Ok(res) => res,
         Err(err) => {
-            if ndjson {
-                print_ndjson_event("error", serde_json::json!({ "code": "RESOLUTION_FAILED", "message": err }));
+            let code = if err.contains("was not found") {
+                "PACKAGE_NOT_FOUND"
             } else {
-                emit_error(json, "RESOLUTION_FAILED", &err, suggest_remediation(&err));
+                "RESOLUTION_FAILED"
+            };
+            if ndjson {
+                print_ndjson_event("error", serde_json::json!({ "code": code, "message": err }));
+            } else {
+                emit_error(json, code, &err, suggest_remediation(&err));
             }
             return ExitCode::FAILURE;
         }

@@ -106,11 +106,15 @@ pub fn parse_scoop_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
     let mut results = Vec::new();
     for line in clean.lines() {
         let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
         if trimmed.is_empty()
             || trimmed.starts_with("Results from")
             || trimmed.starts_with("Name")
             || trimmed.starts_with("---")
             || trimmed.starts_with('\'')
+            || trimmed.starts_with("WARN")
+            || trimmed.starts_with("ERROR")
+            || lower.contains("no matches found")
         {
             continue;
         }
@@ -238,6 +242,13 @@ openssl   Install     failed, re-run\n";
         assert_eq!(items[0].name, "delta");
         assert_eq!(items[0].current_version.as_deref(), Some("0.22.0"));
         assert_eq!(items[0].latest_version.as_deref(), Some("0.23.0"));
+    }
+
+    #[test]
+    fn ignores_scoop_warn_no_matches_found() {
+        let sample = "WARN  No matches found.\nERROR  Something else\n";
+        let items = parse_scoop_search(sample, "zzzqqq-no-such-pkg-12345");
+        assert!(items.is_empty());
     }
 }
 

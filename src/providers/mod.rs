@@ -470,7 +470,19 @@ impl ProviderRegistry {
                 let (candidates, search_warnings) = self.search_all(&target.name, &[], config).await;
                 warnings.extend(search_warnings);
 
-                if let Some(best) = candidates.first() {
+                let q = target.name.to_ascii_lowercase();
+                let plausible: Vec<_> = candidates
+                    .into_iter()
+                    .filter(|c| {
+                        c.exact_match
+                            || c.id.to_ascii_lowercase().starts_with(&q)
+                            || c.name.to_ascii_lowercase().starts_with(&q)
+                            || c.id.to_ascii_lowercase().contains(&q)
+                            || c.name.to_ascii_lowercase().contains(&q)
+                    })
+                    .collect();
+
+                if let Some(best) = plausible.first() {
                     let resolved_target = PackageTarget {
                         explicit_provider: Some(best.provider),
                         name: best.id.clone(),
@@ -480,8 +492,8 @@ impl ProviderRegistry {
                         .get(best.provider)
                         .ok_or_else(|| "resolved provider missing".to_string())?;
                     let mut plan = provider.plan(action, &resolved_target)?;
-                    if candidates.len() > 1 {
-                        let alts: Vec<String> = candidates
+                    if plausible.len() > 1 {
+                        let alts: Vec<String> = plausible
                             .iter()
                             .skip(1)
                             .take(3)
@@ -497,17 +509,10 @@ impl ProviderRegistry {
                     return Ok((plan, warnings));
                 }
 
-                // Fallback to highest-priority available non-denied provider
-                if let Some(fallback_id) = first_available_priority(&statuses, config) {
-                    let provider = self.get(fallback_id).unwrap();
-                    let mut plan = provider.plan(action, &target)?;
-                    plan.notes.push(format!(
-                        "No exact search match found; falling back to priority provider '{fallback_id}'"
-                    ));
-                    return Ok((plan, warnings));
-                }
-
-                Err("no available package managers found on this system".to_string())
+                Err(format!(
+                    "package '{}' was not found in any available provider",
+                    target.name
+                ))
             }
             ActionKind::Remove | ActionKind::Update => {
                 if target.name == "*" {

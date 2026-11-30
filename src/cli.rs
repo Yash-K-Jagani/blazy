@@ -53,6 +53,14 @@ pub enum Commands {
         /// Restrict search to specific comma-separated providers (e.g. scoop,winget,uv)
         #[arg(long, value_delimiter = ',')]
         r#in: Vec<ProviderId>,
+
+        /// Maximum number of candidates to return (ignored if --all is passed)
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+
+        /// Return all matching candidates without truncation
+        #[arg(long)]
+        all: bool,
     },
 
     /// Build a deterministic execution plan without modifying the system

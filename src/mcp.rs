@@ -180,7 +180,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "search_packages",
-            "description": "Search for packages across available package managers.",
+            "description": "Search for packages across available package managers (defaults to top 20 candidates).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -189,6 +189,11 @@ fn tool_definitions() -> Value {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "Optional list of provider IDs to restrict search to"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "default": 20,
+                        "description": "Maximum number of candidates to return"
                     }
                 },
                 "required": ["query"],
@@ -309,8 +314,21 @@ async fn call_tool(
                 Ok(f) => f,
                 Err(e) => return mcp_err(&e),
             };
-            let (candidates, warnings) = registry.search_all(query, &filter, config).await;
-            mcp_ok(json!({ "candidates": candidates, "warnings": warnings }))
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(20) as usize;
+            let (mut candidates, warnings) = registry.search_all(query, &filter, config).await;
+            let total_found = candidates.len();
+            if candidates.len() > limit {
+                candidates.truncate(limit);
+            }
+            mcp_ok(json!({
+                "total_found": total_found,
+                "returned": candidates.len(),
+                "candidates": candidates,
+                "warnings": warnings
+            }))
         }
         "list_installed" => {
             let filter = match parse_provider_list(args.get("providers")) {

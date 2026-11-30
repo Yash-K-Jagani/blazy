@@ -1,5 +1,5 @@
 PackageIdentifier: YashKJagani.blazy
-PackageVersion: 0.2.2
+PackageVersion: 0.2.3
 PackageLocale: en-US
 Publisher: Yash-K-Jagani
 PackageName: blazy
@@ -13,7 +13,7 @@ Installers:
     NestedInstallerFiles:
       - RelativeFilePath: blazy.exe
         PortableCommandAlias: blazy
-    InstallerUrl: https://github.com/Yash-K-Jagani/blazy/releases/download/v0.2.2/blazy-windows-x86_64.zip
+    InstallerUrl: https://github.com/Yash-K-Jagani/blazy/releases/download/v0.2.3/blazy-windows-x86_64.zip
     InstallerSha256: REPLACE_WITH_SHA256_ON_RELEASE
 ManifestType: singleton
 ManifestVersion: 1.6.0

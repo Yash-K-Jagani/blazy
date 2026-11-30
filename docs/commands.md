@@ -22,7 +22,7 @@
 - `blazy audit [--fix] [-y]` — Detect and clean up cross-provider duplicate installs.
 - `blazy config <init|show|prefer ...>` — Manage preferred providers and per-provider timeouts.
 - `blazy init` / `blazy export [--pin]` / `blazy sync [--dry-run] [--locked]` — Declarative `blazy.toml` & `blazy.lock`.
-- `blazy history` / `blazy undo` — Audit log and rollback.
+- `blazy history` / `blazy undo` — Audit log (records mutating `add`/`remove`/`update` actions; ephemeral `blazy run` is not recorded) and rollback.
 - `blazy bootstrap <manager>` — Install missing package managers (`scoop`, `uv`, `bun`, `pnpm`, `rustup`, `brew`).
 - `blazy catalog <list|update>` — Inspect or update the cross-ecosystem catalog.
 - `blazy skill [--install opencode|claude|cursor|antigravity]` — Generate or install `SKILL.md`.

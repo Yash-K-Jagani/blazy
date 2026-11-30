@@ -56,3 +56,4 @@ Start `blazy mcp` over stdio to expose 8 tools over JSON-RPC 2.0 (`protocolVersi
    ```json
    {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"check_outdated","arguments":{"providers":["scoop","pip"]}}}
    ```
+   Each item in `outdated` uses fields: `provider`, `id`, `name`, `current_version`, `latest_version`.

@@ -62,8 +62,15 @@ async fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
-        Commands::Search { query, r#in } => {
-            let (candidates, mut warnings) = registry.search_all(&query, &r#in, &config).await;
+        Commands::Search { query, r#in, limit, all } => {
+            let (mut candidates, mut warnings) = registry.search_all(&query, &r#in, &config).await;
+            let total_found = candidates.len();
+            if !all && candidates.len() > limit {
+                candidates.truncate(limit);
+                warnings.push(format!(
+                    "Showing top {limit} of {total_found} candidates (pass --all or --limit <N> to see more)"
+                ));
+            }
             warnings.extend(config_warnings);
             if cli.json {
                 print_json_ok(candidates, warnings);
@@ -463,7 +470,7 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                                     eprintln!("{}", out.stderr.trim_end());
                                 }
                                 if let Some(alias) = kept_alias {
-                                    println!("\nCached alias '{alias}' (reuse with `blazy run {alias} ...`).");
+                                    println!("\nCached alias '{alias}' (reuse with `blazy tool {alias} -- ...`).");
                                 }
                             }
                             if out.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
@@ -607,7 +614,12 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
-                    emit_error(cli.json, "PLAN_FAILED", &err, suggest_remediation(&err));
+                    let code = if err.contains("was not found") {
+                        "PACKAGE_NOT_FOUND"
+                    } else {
+                        "PLAN_FAILED"
+                    };
+                    emit_error(cli.json, code, &err, suggest_remediation(&err));
                     ExitCode::FAILURE
                 }
             }
