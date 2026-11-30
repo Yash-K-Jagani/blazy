@@ -2,6 +2,12 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.2.5] - 2026-11-30
+
+### Added
+- **Provider-First CLI Shorthand:** `blazy <provider> <install|uninstall|update|search|list|outdated|plan> ...` (e.g. `blazy scoop install ripgrep`, `blazy cargo search bat`).
+- **Codex & Agent Distribution:** Added `codex` to `blazy skill --install`, coding-agent MCP/skill setup guides in `README.md`, and live Scoop (`Yash-K-Jagani/scoop-blazy`) and Homebrew (`Yash-K-Jagani/homebrew-blazy`) repositories.
+
 ## [0.2.4] - 2026-11-30
 
 ### Fixed
