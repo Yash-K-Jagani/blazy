@@ -64,9 +64,32 @@ blazy audit --fix                     # Shows exact uninstall commands (requires
 blazy --json doctor --check           # Non-zero exit if environment has issues
 blazy --json plan install rg          # Deterministic dry-run ExecutionPlan
 blazy --ndjson --yes install rg       # Streaming line-by-line JSON progress
-blazy skill --install antigravity     # Install SKILL.md (opencode | claude | cursor | antigravity)
+blazy skill --install codex           # Install SKILL.md (codex | claude | opencode | cursor | antigravity)
 blazy mcp                             # Stdio MCP server (apply_plan defaults to dry_run=true)
 ```
+
+#### Coding Agent Setup (Claude Code, Codex, OpenCode, Cursor, Antigravity)
+Any coding agent can install `blazy`, register its skill, and connect via MCP in seconds:
+- **Claude Code:**
+  ```sh
+  claude mcp add blazy -- blazy mcp
+  blazy skill --install claude
+  ```
+- **OpenAI Codex CLI:**
+  ```sh
+  blazy skill --install codex
+  ```
+  And add to `~/.codex/config.toml`:
+  ```toml
+  [mcp_servers.blazy]
+  command = "blazy"
+  args = ["mcp"]
+  ```
+- **OpenCode / Cursor / Antigravity:**
+  ```sh
+  blazy skill --install opencode   # or: cursor | antigravity
+  ```
+  And configure `"command": "blazy", "args": ["mcp"]` in your MCP settings.
 
 ---
 
@@ -104,9 +127,17 @@ cargo install blazy --locked
 ```
 
 ### Scoop / Winget / Homebrew
-- **Scoop:** `scoop install https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/packaging/scoop/blazy.json`
-- **Winget manifest:** [YashKJagani.blazy.yaml](packaging/winget/YashKJagani.blazy.yaml)
-- **Homebrew formula:** [blazy.rb](packaging/homebrew/blazy.rb)
+- **Scoop:**
+  ```powershell
+  scoop bucket add blazy https://github.com/Yash-K-Jagani/scoop-blazy
+  scoop install blazy
+  ```
+- **Homebrew (macOS & Linux):**
+  ```sh
+  brew tap Yash-K-Jagani/blazy https://github.com/Yash-K-Jagani/homebrew-blazy
+  brew install blazy
+  ```
+- **Winget manifest:** [YashKJagani.blazy.yaml](packaging/winget/YashKJagani.blazy.yaml) (ready for `wingetcreate submit`)
 
 ---
 

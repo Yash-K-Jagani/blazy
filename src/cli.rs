@@ -200,7 +200,7 @@ pub enum Commands {
         #[arg(long)]
         out: Option<String>,
 
-        /// Install SKILL.md directly into an agent's skill directory (opencode, claude, cursor, antigravity)
+        /// Install SKILL.md directly into an agent's skill directory (codex, claude, opencode, cursor, antigravity)
         #[arg(long, value_enum)]
         install: Option<SkillClient>,
     },
@@ -293,8 +293,9 @@ pub enum Commands {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum SkillClient {
-    Opencode,
+    Codex,
     Claude,
+    Opencode,
     Cursor,
     Antigravity,
 }

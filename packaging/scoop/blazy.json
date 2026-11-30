@@ -6,7 +6,7 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/Yash-K-Jagani/blazy/releases/download/v0.2.4/blazy-windows-x86_64.zip",
-      "hash": "REPLACE_WITH_SHA256_ON_RELEASE"
+      "hash": "b28a8f546b0f2520f1a85981d98eb6636ca320b701e585deee9565c9db9c5b8d"
     }
   },
   "bin": "blazy.exe",

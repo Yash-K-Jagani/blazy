@@ -14,6 +14,6 @@ Installers:
       - RelativeFilePath: blazy.exe
         PortableCommandAlias: blazy
     InstallerUrl: https://github.com/Yash-K-Jagani/blazy/releases/download/v0.2.4/blazy-windows-x86_64.zip
-    InstallerSha256: REPLACE_WITH_SHA256_ON_RELEASE
+    InstallerSha256: b28a8f546b0f2520f1a85981d98eb6636ca320b701e585deee9565c9db9c5b8d
 ManifestType: singleton
 ManifestVersion: 1.6.0

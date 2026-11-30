@@ -232,6 +232,7 @@ async fn main() -> ExitCode {
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(|| std::path::PathBuf::from("."));
                 let dest = match client {
+                    SkillClient::Codex => home.join(".codex").join("skills").join("blazy").join("SKILL.md"),
                     SkillClient::Opencode => home.join(".config").join("opencode").join("skills").join("blazy").join("SKILL.md"),
                     SkillClient::Claude => home.join(".claude").join("skills").join("blazy").join("SKILL.md"),
                     SkillClient::Cursor => home.join(".cursor").join("skills").join("blazy").join("SKILL.md"),
