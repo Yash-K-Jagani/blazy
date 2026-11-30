@@ -32,7 +32,9 @@ use std::process::ExitCode;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let raw_args: Vec<String> = std::env::args().collect();
+    let normalized = normalize_provider_shorthand(raw_args);
+    let cli = Cli::parse_from(normalized);
     set_no_color(cli.no_color);
     set_quiet(cli.quiet);
     let (config, config_warnings) = BlazyConfig::load();
@@ -794,5 +796,73 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                 }
             }
         },
+    }
+}
+
+/// Rewrites `blazy [global-flags] <provider> <subcommand> [args...]` into
+/// `blazy [global-flags] <subcommand> [args...] --provider <provider>` (or `--in <provider>`).
+fn normalize_provider_shorthand(args: Vec<String>) -> Vec<String> {
+    use crate::model::ProviderId;
+    use std::str::FromStr;
+
+    let Some(first_pos_idx) = args
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, a)| !a.starts_with('-'))
+        .map(|(i, _)| i)
+    else {
+        return args;
+    };
+
+    let Ok(provider) = ProviderId::from_str(&args[first_pos_idx]) else {
+        return args;
+    };
+
+    let Some(subcmd) = args.get(first_pos_idx + 1).map(|s| s.to_ascii_lowercase()) else {
+        return args;
+    };
+
+    let mut out = Vec::with_capacity(args.len() + 2);
+    out.extend_from_slice(&args[..first_pos_idx]);
+    out.extend_from_slice(&args[first_pos_idx + 1..]);
+
+    match subcmd.as_str() {
+        "install" | "add" | "i" | "uninstall" | "remove" | "rm" | "update" | "plan" => {
+            out.push("--provider".to_string());
+            out.push(provider.as_str().to_string());
+        }
+        "search" | "list" | "outdated" | "audit" => {
+            out.push("--in".to_string());
+            out.push(provider.as_str().to_string());
+        }
+        _ => return args,
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_provider_shorthand;
+
+    #[test]
+    fn rewrites_provider_first_shorthand() {
+        let args = vec![
+            "blazy".into(),
+            "--json".into(),
+            "scoop".into(),
+            "install".into(),
+            "ripgrep".into(),
+        ];
+        assert_eq!(
+            normalize_provider_shorthand(args),
+            vec!["blazy", "--json", "install", "ripgrep", "--provider", "scoop"]
+        );
+
+        let search_args = vec!["blazy".into(), "cargo".into(), "search".into(), "bat".into()];
+        assert_eq!(
+            normalize_provider_shorthand(search_args),
+            vec!["blazy", "search", "bat", "--in", "cargo"]
+        );
     }
 }

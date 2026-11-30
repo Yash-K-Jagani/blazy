@@ -212,3 +212,16 @@ fn mcp_error_returns_structured_code() {
     assert_eq!(payload["ok"], false);
     assert_eq!(payload["error"]["code"], "INVALID_PARAMS");
 }
+
+#[test]
+fn cli_provider_first_shorthand_works() {
+    let out = Command::new(blazy_bin())
+        .args(["--json", "github", "install", "sharkdp/fd", "--dry-run"])
+        .output()
+        .expect("failed to run provider shorthand");
+    assert!(out.status.success());
+    let json: Value = serde_json::from_slice(&out.stdout).expect("valid json");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["data"]["provider"], "github");
+    assert_eq!(json["data"]["target"], "sharkdp/fd");
+}

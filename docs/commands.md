@@ -12,6 +12,7 @@
 - **`blazy install <name>`** (when no `provider:` prefix is given) checks the built-in cross-ecosystem catalog first (instant, zero-network) and picks the highest-priority available provider from `provider_priority` in `~/.config/blazy/config.toml`. If not in the catalog, it falls back to `search_all`.
 
 ## Commands
+- `blazy <provider> <install|uninstall|update|search|list|outdated|plan> ...` — Shorthand to target a specific manager directly (e.g. `blazy scoop install ripgrep`, `blazy uv search ruff`).
 - `blazy doctor [--check]` — Detect all 26 providers, versions, `PATH` shadowing, and project context (`--check` exits 1 on issues).
 - `blazy install <target>` (`add`, `i`) / `blazy uninstall <target>` (`remove`, `rm`)
 - `blazy update [target|*]` — Update one package or all eligible user-space providers together.

@@ -46,6 +46,7 @@ blazy tool ruff -- check .            # Instant reuse from cache
 ```powershell
 blazy config prefer scoop winget npm bun uv cargo
 blazy install rg                      # Resolves scoop:ripgrep / winget:BurntSushi.ripgrep.MSVC / apt:ripgrep
+blazy scoop install ripgrep           # Or target a specific manager directly (`blazy <manager> install <pkg>`)
 blazy outdated                        # Unified update check across all managers
 blazy update *                        # Update all eligible user-space managers together
 ```
