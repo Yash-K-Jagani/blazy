@@ -186,6 +186,36 @@ pub enum Commands {
         r#in: Vec<ProviderId>,
     },
 
+    /// View or update preferred package managers in your config file (~/.config/blazy/config.toml)
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
+
+    /// Run a tool ephemerally without installing it globally (e.g. `blazy run ruff -- --version`)
+    Run {
+        /// Tool or package target (e.g. ruff, uv:ruff, bun:biome)
+        target: String,
+
+        /// Show the ephemeral execution plan without running it
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Arguments passed through to the tool
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// Bootstrap/install a missing package manager (scoop, uv, bun, pnpm, rustup, brew)
+    Bootstrap {
+        /// Name of the package manager to bootstrap
+        manager: String,
+
+        /// Show the bootstrap command without running it
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
 }
@@ -197,6 +227,24 @@ pub enum PlanAction {
     #[value(alias = "uninstall")]
     Remove,
     Update,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigAction {
+    /// Show active configuration, preference order, and config file path
+    Show,
+    /// Create a user preferences config file (~/.config/blazy/config.toml)
+    Init {
+        /// Overwrite existing config file
+        #[arg(long)]
+        force: bool,
+    },
+    /// Set your preferred package manager priority order (e.g. `blazy config prefer scoop uv bun`)
+    Prefer {
+        /// Ordered list of preferred providers (highest priority first)
+        #[arg(required = true)]
+        providers: Vec<ProviderId>,
+    },
 }
 
 impl From<PlanAction> for ActionKind {

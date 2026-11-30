@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: blazy-windows-x86_64.zip
+            bin: blazy.exe
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: blazy-linux-x86_64.tar.gz
+            bin: blazy
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: blazy-macos-x86_64.tar.gz
+            bin: blazy
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: blazy-macos-aarch64.tar.gz
+            bin: blazy
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build release
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path target\${{ matrix.target }}\release\${{ matrix.bin }} -DestinationPath ${{ matrix.asset }}
+      - name: Package Unix archive
+        if: runner.os != 'Windows'
+        run: |
+          tar -czf ${{ matrix.asset }} -C target/${{ matrix.target }}/release ${{ matrix.bin }}
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset }}

@@ -1,3 +1,4 @@
+mod bootstrap;
 mod catalog;
 mod cli;
 mod config;
@@ -8,8 +9,9 @@ mod mcp;
 mod model;
 mod output;
 mod providers;
+mod runner;
 
-use crate::cli::{Cli, Commands};
+use crate::cli::{Cli, Commands, ConfigAction};
 use crate::config::BlazyConfig;
 use crate::manifest::Manifest;
 use crate::model::{ActionKind, ProviderId};
@@ -261,6 +263,129 @@ async fn main() -> ExitCode {
                 }
             }
             ExitCode::SUCCESS
+        }
+        Commands::Config { action } => handle_config_command(action, cli.json),
+        Commands::Run {
+            target,
+            dry_run,
+            args,
+        } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            match runner::plan_ephemeral_run(&target, &args, &cwd) {
+                Ok(plan) => {
+                    if dry_run {
+                        if cli.json {
+                            print_json_ok(plan, config_warnings);
+                        } else {
+                            println!("Ephemeral Run Plan:");
+                            println!("  Runner:  {}", plan.runner);
+                            println!("  Command: {}", plan.command_line());
+                        }
+                        return ExitCode::SUCCESS;
+                    }
+                    match providers::exec::run_command(&plan.command, &plan.args, config.action_timeout_secs).await {
+                        Ok(out) => {
+                            if cli.json {
+                                print_json_ok(
+                                    serde_json::json!({
+                                        "plan": plan,
+                                        "exit_code": out.exit_code,
+                                        "stdout": out.stdout,
+                                        "stderr": out.stderr,
+                                        "duration_ms": out.duration_ms
+                                    }),
+                                    config_warnings,
+                                );
+                            } else {
+                                if !out.stdout.trim().is_empty() {
+                                    println!("{}", out.stdout.trim_end());
+                                }
+                                if !out.stderr.trim().is_empty() {
+                                    eprintln!("{}", out.stderr.trim_end());
+                                }
+                            }
+                            if out.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+                        }
+                        Err(err) => {
+                            emit_error(cli.json, "RUN_FAILED", &err, None);
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                Err(err) => {
+                    emit_error(cli.json, "RUN_PLAN_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::Bootstrap { manager, dry_run } => {
+            match bootstrap::plan_bootstrap(&manager) {
+                Ok(plan) => {
+                    if plan.already_installed {
+                        if cli.json {
+                            print_json_ok(plan, config_warnings);
+                        } else {
+                            println!(
+                                "'{}' is already installed at {}",
+                                plan.manager,
+                                plan.existing_path.as_deref().unwrap_or("-")
+                            );
+                        }
+                        return ExitCode::SUCCESS;
+                    }
+                    if dry_run {
+                        if cli.json {
+                            print_json_ok(plan, config_warnings);
+                        } else {
+                            println!("Bootstrap Plan for '{}':", plan.manager);
+                            println!("  Command: {}", plan.command_line());
+                            for note in &plan.notes {
+                                println!("  Note:    {note}");
+                            }
+                        }
+                        return ExitCode::SUCCESS;
+                    }
+                    if !cli.json && !cli.yes && stdin_is_tty() {
+                        println!("Bootstrap Plan for '{}':", plan.manager);
+                        println!("  Command: {}", plan.command_line());
+                        if !confirm_prompt("\nProceed with bootstrap? [y/N]: ") {
+                            println!("Aborted.");
+                            return ExitCode::SUCCESS;
+                        }
+                    }
+                    match providers::exec::run_command(&plan.command, &plan.args, config.action_timeout_secs).await {
+                        Ok(out) => {
+                            if cli.json {
+                                print_json_ok(
+                                    serde_json::json!({
+                                        "plan": plan,
+                                        "exit_code": out.exit_code,
+                                        "stdout": out.stdout,
+                                        "stderr": out.stderr
+                                    }),
+                                    config_warnings,
+                                );
+                            } else {
+                                if !out.stdout.trim().is_empty() {
+                                    println!("{}", out.stdout.trim_end());
+                                }
+                                if !out.stderr.trim().is_empty() {
+                                    eprintln!("{}", out.stderr.trim_end());
+                                }
+                            }
+                            if out.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+                        }
+                        Err(err) => {
+                            emit_error(cli.json, "BOOTSTRAP_FAILED", &err, None);
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                Err(err) => {
+                    emit_error(cli.json, "BOOTSTRAP_PLAN_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
         }
         Commands::Plan {
             action,
@@ -605,6 +730,105 @@ fn suggest_remediation(err: &str) -> Option<String> {
         Some("Run `blazy doctor` to see which package managers are available.".to_string())
     } else {
         None
+    }
+}
+
+fn handle_config_command(action: ConfigAction, json: bool) -> ExitCode {
+    match action {
+        ConfigAction::Show => {
+            let ((cfg, warnings), source) = BlazyConfig::load_with_source();
+            let global_path = BlazyConfig::global_config_path();
+            if json {
+                print_json_ok(
+                    serde_json::json!({
+                        "active_file": source.map(|p| p.display().to_string()),
+                        "global_config_path": global_path.display().to_string(),
+                        "config": cfg
+                    }),
+                    warnings,
+                );
+            } else {
+                println!(
+                    "Active config: {}",
+                    source
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "built-in defaults".to_string())
+                );
+                println!("Global path:   {}", global_path.display());
+                let order: Vec<&str> = cfg.provider_priority.iter().map(|p| p.as_str()).collect();
+                println!("Priority:      {}", order.join(" > "));
+                if !cfg.denied_providers.is_empty() {
+                    let denied: Vec<&str> = cfg.denied_providers.iter().map(|p| p.as_str()).collect();
+                    println!("Denied:        {}", denied.join(", "));
+                }
+                println!("Elevation:     {}", cfg.allow_elevation);
+            }
+            ExitCode::SUCCESS
+        }
+        ConfigAction::Init { force } => {
+            let path = BlazyConfig::global_config_path();
+            if path.exists() && !force {
+                emit_error(
+                    json,
+                    "CONFIG_EXISTS",
+                    &format!("config already exists at {} (pass --force to overwrite)", path.display()),
+                    None,
+                );
+                return ExitCode::FAILURE;
+            }
+            let cfg = BlazyConfig::default();
+            match cfg.save_to(&path) {
+                Ok(()) => {
+                    if json {
+                        print_json_ok(serde_json::json!({ "file": path.display().to_string() }), Vec::new());
+                    } else {
+                        println!("Created preferences file at {}", path.display());
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    emit_error(json, "CONFIG_WRITE_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        ConfigAction::Prefer { providers } => {
+            let path = BlazyConfig::global_config_path();
+            let ((mut cfg, warnings), _) = BlazyConfig::load_with_source();
+            let mut new_order = Vec::new();
+            for p in providers {
+                if !new_order.contains(&p) {
+                    new_order.push(p);
+                }
+            }
+            for p in cfg.provider_priority {
+                if !new_order.contains(&p) {
+                    new_order.push(p);
+                }
+            }
+            cfg.provider_priority = new_order;
+            match cfg.save_to(&path) {
+                Ok(()) => {
+                    if json {
+                        print_json_ok(
+                            serde_json::json!({
+                                "file": path.display().to_string(),
+                                "provider_priority": cfg.provider_priority
+                            }),
+                            warnings,
+                        );
+                    } else {
+                        let order: Vec<&str> = cfg.provider_priority.iter().map(|p| p.as_str()).collect();
+                        println!("Saved preferred order to {}:\n  {}", path.display(), order.join(" > "));
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    emit_error(json, "CONFIG_WRITE_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
     }
 }
 

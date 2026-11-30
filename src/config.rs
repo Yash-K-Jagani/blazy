@@ -53,12 +53,16 @@ impl Default for BlazyConfig {
 
 impl BlazyConfig {
     pub fn load() -> (Self, Vec<String>) {
+        Self::load_with_source().0
+    }
+
+    pub fn load_with_source() -> ((Self, Vec<String>), Option<PathBuf>) {
         let mut warnings = Vec::new();
         for path in Self::candidate_paths() {
             if path.exists() {
                 match std::fs::read_to_string(&path) {
                     Ok(raw) => match toml::from_str::<BlazyConfig>(&raw) {
-                        Ok(cfg) => return (cfg, warnings),
+                        Ok(cfg) => return ((cfg, warnings), Some(path)),
                         Err(err) => warnings.push(format!(
                             "Failed to parse config at {}: {err}; using defaults",
                             path.display()
@@ -71,7 +75,31 @@ impl BlazyConfig {
                 }
             }
         }
-        (Self::default(), warnings)
+        ((Self::default(), warnings), None)
+    }
+
+    pub fn global_config_path() -> PathBuf {
+        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+            return PathBuf::from(home)
+                .join(".config")
+                .join("blazy")
+                .join("config.toml");
+        }
+        PathBuf::from("blazy.config.toml")
+    }
+
+    pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("failed to create config directory: {e}"))?;
+            }
+        }
+        let body = toml::to_string_pretty(self)
+            .map_err(|e| format!("failed to serialize config: {e}"))?;
+        let header = "# blazy user preferences\n# Edit `provider_priority` to control which package manager blazy picks first.\n\n";
+        std::fs::write(path, format!("{header}{body}"))
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))
     }
 
     fn candidate_paths() -> Vec<PathBuf> {
@@ -86,5 +114,27 @@ impl BlazyConfig {
 
     pub fn is_denied(&self, id: ProviderId) -> bool {
         self.denied_providers.contains(&id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saves_and_reloads_user_preferences() {
+        let dir = std::env::temp_dir().join("blazy_cfg_test");
+        let path = dir.join("config.toml");
+        let mut cfg = BlazyConfig::default();
+        cfg.provider_priority = vec![ProviderId::Uv, ProviderId::Scoop, ProviderId::Bun];
+        cfg.save_to(&path).unwrap();
+
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let loaded: BlazyConfig = toml::from_str(&raw).unwrap();
+        assert_eq!(
+            loaded.provider_priority,
+            vec![ProviderId::Uv, ProviderId::Scoop, ProviderId::Bun]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

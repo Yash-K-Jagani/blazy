@@ -7,6 +7,8 @@ A unified meta-package manager for **humans and AI** — built in Rust.
 ## Features
 
 - **Unified CLI:** `install` (`add`/`i`), `uninstall` (`remove`/`rm`), `update` (`<pkg>` or `*` for all), `outdated`, `search`, `plan`, `list`, `doctor`
+- **User Preferences (`~/.config/blazy/config.toml`):** `blazy config show`, `blazy config init`, `blazy config prefer scoop uv bun` to set your preferred manager priority order
+- **Ephemeral Runner & Bootstrapping:** `blazy run <tool> [args...]` (`uvx`, `bunx`, `pnpm dlx`, `npx`, `deno`, `go`) and `blazy bootstrap <manager>` (`scoop`, `uv`, `bun`, `pnpm`, `rustup`, `brew`)
 - **Cross-Ecosystem Catalog:** Instant, zero-network alias resolution (`rg` → `scoop:ripgrep` / `winget:BurntSushi.ripgrep.MSVC`, `fd` → `apt:fd-find`, `vscode` → `winget:Microsoft.VisualStudioCode` / `brew:visual-studio-code`)
 - **Conflict & Shadow Diagnostics:** `blazy which <cmd>` (detects shadowed binaries on `PATH` and owning manager) and `blazy audit` (flags cross-provider duplicates)
 - **Declarative Manifests:** `blazy init`, `blazy export`, `blazy sync` using `blazy.toml`

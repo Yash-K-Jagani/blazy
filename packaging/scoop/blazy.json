@@ -1,0 +1,21 @@
+{
+  "version": "0.1.0",
+  "description": "A unified meta-package manager for humans and AI",
+  "homepage": "https://github.com/Yash-K-Jagani/blazy",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/Yash-K-Jagani/blazy/releases/download/v0.1.0/blazy-windows-x86_64.zip",
+      "hash": "REPLACE_WITH_SHA256_ON_RELEASE"
+    }
+  },
+  "bin": "blazy.exe",
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/Yash-K-Jagani/blazy/releases/download/v$version/blazy-windows-x86_64.zip"
+      }
+    }
+  }
+}
