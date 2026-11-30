@@ -1,0 +1,16 @@
+# blazy
+
+> Unified, AI-safe meta-package manager for 22 OS and language package managers (`scoop`, `winget`, `choco`, `brew`, `apt`, `pacman`, `dnf`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `uv`, `pip`, `cargo`, `go`, `dotnet`, `gem`, `composer`, `luarocks`, `dart`, `github`).
+
+## AI Agent Quick Contract
+- Always inspect before mutating: `blazy --json doctor`, `blazy --json plan install <target>`, `blazy --json sync --dry-run`.
+- Apply non-interactively with `--json --yes` or stream progress with `--ndjson --yes`.
+- Elevation (`winget`, `choco`, `apt`, `pacman`, `dnf`) is blocked by default unless `--allow-elevation` is passed.
+- MCP stdio server: `blazy mcp` (8 tools; `apply_plan` defaults to `dry_run: true`).
+
+## Documentation
+- [README.md](README.md): Overview, installation, comparison, and quick start
+- [docs/commands.md](docs/commands.md): Full CLI command reference and priority resolution rules
+- [docs/mcp.md](docs/mcp.md): MCP server tool schemas and agent integration
+- [SECURITY.md](SECURITY.md): Threat model and elevation guardrails
+- [CONTRIBUTING.md](CONTRIBUTING.md): How to add a Provider and tests

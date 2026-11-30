@@ -116,3 +116,23 @@ fn mcp_stdio_initialize_tools_and_safe_apply_dry_run() {
     assert_eq!(payload["dry_run"], true);
     assert_eq!(payload["plan"]["provider"], "github");
 }
+
+#[test]
+fn cli_json_doctor_schema_contract() {
+    let out = Command::new(blazy_bin())
+        .args(["--json", "doctor"])
+        .output()
+        .expect("failed to run blazy --json doctor");
+    assert!(out.status.success());
+    let json: Value = serde_json::from_slice(&out.stdout).expect("valid doctor json");
+    assert_eq!(json["schema_version"], "1.0");
+    assert_eq!(json["ok"], true);
+    let providers = json["data"].as_array().expect("providers array");
+    assert_eq!(providers.len(), 22);
+    for p in providers {
+        assert!(p["id"].is_string());
+        assert!(p["display_name"].is_string());
+        assert!(p["available"].is_boolean());
+        assert!(p["capabilities"].is_object());
+    }
+}

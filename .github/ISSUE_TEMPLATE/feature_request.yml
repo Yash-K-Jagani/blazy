@@ -1,0 +1,11 @@
+name: Feature or Provider Request
+description: Suggest a new package manager provider, catalog mapping, or CLI feature
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like blazy to support?
+      placeholder: "e.g. Add nix or mise provider, or add catalog entry for ..."
+    validations:
+      required: true

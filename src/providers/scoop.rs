@@ -225,5 +225,19 @@ git    2.47.1    main     2026-01-01
         assert_eq!(items[0].name, "git");
         assert_eq!(items[0].version.as_deref(), Some("2.47.1"));
     }
+
+    #[test]
+    fn strips_ansi_and_ignores_broken_scoop_status_rows() {
+        let sample = "\
+\x1b[32mName\x1b[0m      \x1b[32mInstalled\x1b[0m   \x1b[32mLatest\x1b[0m\n\
+\x1b[32m----\x1b[0m      \x1b[32m---------\x1b[0m   \x1b[32m------\x1b[0m\n\
+delta     0.22.0      0.23.0\n\
+openssl   Install     failed, re-run\n";
+        let items = parse_scoop_status(sample);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "delta");
+        assert_eq!(items[0].current_version.as_deref(), Some("0.22.0"));
+        assert_eq!(items[0].latest_version.as_deref(), Some("0.23.0"));
+    }
 }
 

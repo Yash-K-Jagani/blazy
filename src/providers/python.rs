@@ -206,3 +206,17 @@ impl Provider for PythonProvider {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_pip_list_json_fixture() {
+        let raw = r#"[{"name":"ruff","version":"0.9.0"},{"name":"pip","version":"25.0.1"}]"#;
+        let items: Vec<PipListItem> = serde_json::from_str(raw).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "ruff");
+        assert_eq!(items[0].version.as_deref(), Some("0.9.0"));
+    }
+}

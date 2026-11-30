@@ -250,3 +250,20 @@ impl Provider for NodeProvider {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_npm_search_and_list_json() {
+        let raw = r#"[{"name":"typescript","version":"5.8.2","description":"TS"}]"#;
+        let items: Vec<NpmSearchItem> = serde_json::from_str(raw).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "typescript");
+
+        let list_raw = r#"{"dependencies":{"biome":{"version":"1.9.4"}}}"#;
+        let root: NpmListRoot = serde_json::from_str(list_raw).unwrap();
+        assert_eq!(root.dependencies.unwrap()["biome"].version.as_deref(), Some("1.9.4"));
+    }
+}

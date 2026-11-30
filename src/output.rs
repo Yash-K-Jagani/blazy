@@ -4,9 +4,16 @@ use crate::model::{
 };
 use serde::Serialize;
 use std::io::IsTerminal;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static FORCE_NO_COLOR: AtomicBool = AtomicBool::new(false);
+
+pub fn set_no_color(no_color: bool) {
+    FORCE_NO_COLOR.store(no_color, Ordering::Relaxed);
+}
 
 pub fn stdout_is_tty() -> bool {
-    std::io::stdout().is_terminal()
+    !FORCE_NO_COLOR.load(Ordering::Relaxed) && std::io::stdout().is_terminal()
 }
 
 pub fn stdin_is_tty() -> bool {

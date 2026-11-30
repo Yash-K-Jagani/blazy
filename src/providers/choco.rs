@@ -147,3 +147,16 @@ fn parse_choco_pipe(stdout: &str, query: &str) -> Vec<PackageCandidate> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_choco_pipe_search() {
+        let items = parse_choco_pipe("ripgrep|14.1.1\nfd|10.2.0\n", "ripgrep");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "ripgrep");
+        assert!(items[0].exact_match);
+    }
+}

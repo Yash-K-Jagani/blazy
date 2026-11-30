@@ -23,7 +23,7 @@ use crate::manifest::Manifest;
 use crate::model::ActionKind;
 use crate::output::{
     print_doctor_human, print_json_ok, print_list_human, print_outdated_human, print_plan_human,
-    print_result_human, print_search_human, stdin_is_tty,
+    print_result_human, print_search_human, set_no_color, stdin_is_tty,
 };
 use crate::providers::ProviderRegistry;
 use clap::{CommandFactory, Parser};
@@ -33,6 +33,7 @@ use std::process::ExitCode;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
+    set_no_color(cli.no_color);
     let (config, config_warnings) = BlazyConfig::load();
     let registry = ProviderRegistry::new();
 
@@ -250,7 +251,7 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Which { command, fix } => {
+        Commands::Which { command, fix, apply } => {
             let report = diagnostics::inspect_which(&command);
             if cli.json {
                 print_json_ok(report, config_warnings);
@@ -277,12 +278,38 @@ async fn main() -> ExitCode {
                             .collect();
                         if let Some(primary) = dirs.first() {
                             let shadowed: Vec<&str> = dirs.iter().skip(1).map(String::as_str).collect();
-                            println!("\nDry-run PATH fix (keep '{primary}', remove shadowed dirs from current shell):");
+                            println!("\nDry-run PATH fix (keep '{primary}', remove shadowed dirs):");
                             if cfg!(windows) {
-                                println!(
-                                    "  $env:PATH = (\"{primary};\" + (($env:PATH -split ';' | Where-Object {{ $_ -notin @({}) }}) -join ';'))",
+                                let ps_cmd = format!(
+                                    "$env:PATH = (\"{primary};\" + (($env:PATH -split ';' | Where-Object {{ $_ -notin @({}) }}) -join ';'))",
                                     shadowed.iter().map(|d| format!("'{d}'")).collect::<Vec<_>>().join(", ")
                                 );
+                                println!("  {ps_cmd}");
+                                if apply {
+                                    if !cli.yes {
+                                        println!("\nRefusing to modify User PATH without `-y` / `--yes`.");
+                                    } else {
+                                        let set_user_ps = format!(
+                                            "$cur = [Environment]::GetEnvironmentVariable('Path', 'User'); \
+$parts = ($cur -split ';') | Where-Object {{ $_ -and $_ -notin @({}) }}; \
+$newPath = (@('{primary}') + $parts) -join ';'; \
+[Environment]::SetEnvironmentVariable('Path', $newPath, 'User'); \
+Write-Output 'Updated User PATH (open a new shell to take effect).'",
+                                            shadowed.iter().map(|d| format!("'{d}'")).collect::<Vec<_>>().join(", ")
+                                        );
+                                        match providers::exec::run_command(
+                                            "powershell.exe",
+                                            &["-NoProfile".into(), "-Command".into(), set_user_ps],
+                                            10,
+                                        )
+                                        .await
+                                        {
+                                            Ok(out) if out.success() => println!("{}", out.stdout.trim()),
+                                            Ok(out) => eprintln!("error: {}", out.stderr.trim()),
+                                            Err(err) => eprintln!("error: {err}"),
+                                        }
+                                    }
+                                }
                             } else {
                                 println!(
                                     "  export PATH=\"{primary}:$(echo \"$PATH\" | tr ':' '\\n' | grep -vxF -e {} | paste -sd: -)\"",

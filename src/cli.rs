@@ -16,6 +16,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub ndjson: bool,
 
+    /// Disable ANSI colors in human output
+    #[arg(long, global = true)]
+    pub no_color: bool,
+
     /// Skip interactive confirmation prompts
     #[arg(short = 'y', long, global = true)]
     pub yes: bool,
@@ -197,6 +201,10 @@ pub enum Commands {
         /// Print a dry-run PATH reorder command to resolve shadowing
         #[arg(long)]
         fix: bool,
+
+        /// Apply the PATH reorder to your current user environment (Windows; requires -y)
+        #[arg(long)]
+        apply: bool,
     },
 
     /// Audit installed packages for cross-provider duplicates and conflicts

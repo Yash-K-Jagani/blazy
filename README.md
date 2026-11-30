@@ -7,6 +7,24 @@
 
 Install `ripgrep` on any machine without guessing whether to use `scoop`, `winget`, `apt`, or `brew`; run ephemeral tools once (`blazy run ruff -- --version`) or cache them (`--keep`); audit cross-manager duplicates and `PATH` conflicts; and let AI agents manage packages safely via `--json`, `--ndjson`, or `blazy mcp`.
 
+### Quick Terminal Demo
+```text
+$ blazy doctor
+PROVIDER   STATUS     VERSION                  EXECUTABLE
+scoop      available  v0.5.2                   C:\Users\gamer\scoop\shims\scoop.cmd
+winget     available  v1.29.380                ...\winget.exe
+uv         available  uv 0.13.10               C:\Users\gamer\scoop\shims\uv.exe
+cargo      available  cargo 1.100.1            ...\cargo.exe
+
+$ blazy --json plan install rg
+{ "ok": true, "data": { "provider": "scoop", "target": "ripgrep", "requires_elevation": false } }
+
+$ blazy which cargo --fix
+PATH resolution for 'cargo':
+  [active  ] (scoop) C:\Users\gamer\scoop\persist\rustup-gnu\.cargo\bin\cargo.exe
+  [shadowed] (cargo) C:\Users\gamer\.cargo\bin\cargo.exe
+```
+
 ---
 
 ## Key Workflows
@@ -62,11 +80,17 @@ blazy mcp                             # Stdio MCP server (apply_plan defaults to
 
 ## Installation
 
-### Prebuilt Binary (Windows PowerShell)
+### Windows (PowerShell — installs to `%LOCALAPPDATA%\blazy\bin` & updates User `PATH`)
 ```powershell
-irm https://github.com/Yash-K-Jagani/blazy/releases/latest/download/blazy-windows-x86_64.zip -OutFile blazy.zip
-Expand-Archive blazy.zip -DestinationPath "$env:USERPROFILE\.local\bin" -Force
+irm https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/install.ps1 | iex
 ```
+
+### macOS & Linux
+```sh
+curl -fsSL https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/install.sh | sh
+```
+
+Verify release checksums via `SHA256SUMS.txt` on [GitHub Releases](https://github.com/Yash-K-Jagani/blazy/releases).
 
 ### Cargo
 ```powershell
@@ -93,7 +117,17 @@ blazy undo                            # Roll back last add/remove
 
 ---
 
+## Why It's Fast
+- **Single-pass `PATH` index (`OnceLock`):** Scans `PATH` directories once per run instead of spawning `--version` subprocesses on every `plan`, `search`, or `install`.
+- **Zero-network catalog resolution:** `blazy install rg` or `blazy plan install python` resolves canonical aliases instantaneously before falling back to network search.
+- **Targeted `uninstall` / `update`:** Checks `PATH` ownership and catalog mappings first instead of running `list` across all 22 providers.
+
+---
+
 ## Documentation
+- [docs/commands.md](docs/commands.md) — full command reference & `provider_priority` behavior
+- [docs/mcp.md](docs/mcp.md) — MCP server tools and safety defaults
+- [llms.txt](llms.txt) — concise index for AI coding agents
 - [CHANGELOG.md](CHANGELOG.md)
 - [SECURITY.md](SECURITY.md) — threat model, elevation guardrails, and MCP safety
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to add a new `Provider` and tests
