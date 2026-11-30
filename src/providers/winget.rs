@@ -1,5 +1,5 @@
 use crate::model::{
-    ActionKind, ExecutionPlan, InstalledPackage, PackageCandidate, PackageTarget,
+    ActionKind, ExecutionPlan, InstalledPackage, OutdatedPackage, PackageCandidate, PackageTarget,
     ProviderCapabilities, ProviderId, ProviderStatus,
 };
 use crate::providers::exec::{find_executable, first_non_empty_line, run_command};
@@ -84,6 +84,19 @@ impl Provider for WingetProvider {
             return Err(format!("winget list failed: {}", out.stderr.trim()));
         }
         Ok(parse_winget_installed(&out.stdout))
+    }
+
+    async fn outdated(&self, timeout_secs: u64) -> Result<Vec<OutdatedPackage>, String> {
+        let bin = find_executable(&["winget"]).ok_or_else(|| "winget not found".to_string())?;
+        let args = vec![
+            "upgrade".to_string(),
+            "--accept-source-agreements".to_string(),
+        ];
+        let out = run_command(&bin, &args, timeout_secs).await?;
+        if !out.success() && out.stdout.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(parse_winget_outdated(&out.stdout))
     }
 
     fn plan(&self, action: ActionKind, target: &PackageTarget) -> Result<ExecutionPlan, String> {
@@ -205,6 +218,36 @@ fn parse_winget_installed(stdout: &str) -> Vec<InstalledPackage> {
                 id: cols[1].to_string(),
                 name: cols[0].to_string(),
                 version: cols.get(2).map(|v| (*v).to_string()),
+            });
+        }
+    }
+    results
+}
+
+fn parse_winget_outdated(stdout: &str) -> Vec<OutdatedPackage> {
+    let mut results = Vec::new();
+    let mut past_sep = false;
+
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().all(|c| c == '-') && trimmed.len() >= 10 {
+            past_sep = true;
+            continue;
+        }
+        if !past_sep || trimmed.contains("upgrades available") {
+            continue;
+        }
+        let cols = split_multi_space(trimmed);
+        if cols.len() >= 4 {
+            results.push(OutdatedPackage {
+                provider: ProviderId::Winget,
+                id: cols[1].to_string(),
+                name: cols[0].to_string(),
+                current_version: Some(cols[2].to_string()),
+                latest_version: Some(cols[3].to_string()),
             });
         }
     }

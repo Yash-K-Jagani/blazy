@@ -58,8 +58,9 @@ pub enum Commands {
     },
 
     /// Install a package via the best matching or explicit provider
-    Add {
-        /// Package target (e.g. ripgrep, scoop:ripgrep, npm:typescript)
+    #[command(aliases = ["add", "i"])]
+    Install {
+        /// Package target (e.g. python, ripgrep, scoop:ripgrep, npm:typescript)
         target: String,
 
         /// Force a specific provider
@@ -71,8 +72,9 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// Remove an installed package
-    Remove {
+    /// Uninstall an installed package
+    #[command(aliases = ["remove", "rm"])]
+    Uninstall {
         /// Package target (e.g. ripgrep, scoop:ripgrep)
         target: String,
 
@@ -85,9 +87,9 @@ pub enum Commands {
         dry_run: bool,
     },
 
-    /// Update a specific package or all packages for a provider
+    /// Update a specific package or all packages across providers (use `*` or omit target for all)
     Update {
-        /// Optional package target; omit to update all available providers
+        /// Optional package target; omit or pass `*` to update all available providers
         target: Option<String>,
 
         /// Force a specific provider
@@ -97,6 +99,13 @@ pub enum Commands {
         /// Show the execution plan without running it
         #[arg(long)]
         dry_run: bool,
+    },
+
+    /// Check which installed packages have updates available
+    Outdated {
+        /// Restrict check to specific comma-separated providers
+        #[arg(long, value_delimiter = ',')]
+        r#in: Vec<ProviderId>,
     },
 
     /// List installed packages across providers
@@ -183,7 +192,9 @@ pub enum Commands {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum PlanAction {
+    #[value(alias = "install")]
     Add,
+    #[value(alias = "uninstall")]
     Remove,
     Update,
 }

@@ -255,6 +255,21 @@ fn tool_definitions() -> Value {
                 },
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "check_outdated",
+            "description": "Check which installed packages have updates available across providers.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "providers": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional list of provider IDs"
+                    }
+                },
+                "additionalProperties": false
+            }
         }
     ])
 }
@@ -352,6 +367,18 @@ async fn call_tool(
                 "total_packages": installed.len(),
                 "duplicate_count": duplicates.len(),
                 "duplicates": duplicates,
+                "warnings": warnings
+            }))
+        }
+        "check_outdated" => {
+            let filter = match parse_provider_list(args.get("providers")) {
+                Ok(f) => f,
+                Err(e) => return mcp_err(&e),
+            };
+            let (outdated, warnings) = registry.outdated_all(&filter, config).await;
+            mcp_ok(json!({
+                "outdated_count": outdated.len(),
+                "outdated": outdated,
                 "warnings": warnings
             }))
         }

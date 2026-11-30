@@ -16,13 +16,16 @@ pub enum ProviderId {
     Dnf,
     Npm,
     Pnpm,
+    Bun,
     Uv,
     Pip,
     Cargo,
+    Go,
+    Dotnet,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 12] = [
+    pub const ALL: [ProviderId; 15] = [
         ProviderId::Scoop,
         ProviderId::Winget,
         ProviderId::Choco,
@@ -32,9 +35,12 @@ impl ProviderId {
         ProviderId::Dnf,
         ProviderId::Pnpm,
         ProviderId::Npm,
+        ProviderId::Bun,
         ProviderId::Uv,
         ProviderId::Pip,
         ProviderId::Cargo,
+        ProviderId::Go,
+        ProviderId::Dotnet,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -48,9 +54,12 @@ impl ProviderId {
             ProviderId::Dnf => "dnf",
             ProviderId::Npm => "npm",
             ProviderId::Pnpm => "pnpm",
+            ProviderId::Bun => "bun",
             ProviderId::Uv => "uv",
             ProviderId::Pip => "pip",
             ProviderId::Cargo => "cargo",
+            ProviderId::Go => "go",
+            ProviderId::Dotnet => "dotnet",
         }
     }
 
@@ -63,9 +72,11 @@ impl ProviderId {
             | ProviderId::Apt
             | ProviderId::Pacman
             | ProviderId::Dnf => ProviderCategory::System,
-            ProviderId::Npm | ProviderId::Pnpm => ProviderCategory::Node,
+            ProviderId::Npm | ProviderId::Pnpm | ProviderId::Bun => ProviderCategory::Node,
             ProviderId::Uv | ProviderId::Pip => ProviderCategory::Python,
             ProviderId::Cargo => ProviderCategory::Rust,
+            ProviderId::Go => ProviderCategory::Go,
+            ProviderId::Dotnet => ProviderCategory::Dotnet,
         }
     }
 }
@@ -90,9 +101,12 @@ impl FromStr for ProviderId {
             "dnf" => Ok(ProviderId::Dnf),
             "npm" => Ok(ProviderId::Npm),
             "pnpm" => Ok(ProviderId::Pnpm),
+            "bun" => Ok(ProviderId::Bun),
             "uv" => Ok(ProviderId::Uv),
             "pip" | "pip3" => Ok(ProviderId::Pip),
             "cargo" => Ok(ProviderId::Cargo),
+            "go" | "golang" => Ok(ProviderId::Go),
+            "dotnet" => Ok(ProviderId::Dotnet),
             other => Err(format!("unknown provider '{other}'")),
         }
     }
@@ -105,6 +119,8 @@ pub enum ProviderCategory {
     Node,
     Python,
     Rust,
+    Go,
+    Dotnet,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,6 +161,15 @@ pub struct InstalledPackage {
     pub id: String,
     pub name: String,
     pub version: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutdatedPackage {
+    pub provider: ProviderId,
+    pub id: String,
+    pub name: String,
+    pub current_version: Option<String>,
+    pub latest_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

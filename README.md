@@ -6,7 +6,7 @@ A unified meta-package manager for **humans and AI** — built in Rust.
 
 ## Features
 
-- **Unified CLI:** `doctor`, `search`, `plan`, `add`, `remove`, `update`, `list`
+- **Unified CLI:** `install` (`add`/`i`), `uninstall` (`remove`/`rm`), `update` (`<pkg>` or `*` for all), `outdated`, `search`, `plan`, `list`, `doctor`
 - **Cross-Ecosystem Catalog:** Instant, zero-network alias resolution (`rg` → `scoop:ripgrep` / `winget:BurntSushi.ripgrep.MSVC`, `fd` → `apt:fd-find`, `vscode` → `winget:Microsoft.VisualStudioCode` / `brew:visual-studio-code`)
 - **Conflict & Shadow Diagnostics:** `blazy which <cmd>` (detects shadowed binaries on `PATH` and owning manager) and `blazy audit` (flags cross-provider duplicates)
 - **Declarative Manifests:** `blazy init`, `blazy export`, `blazy sync` using `blazy.toml`

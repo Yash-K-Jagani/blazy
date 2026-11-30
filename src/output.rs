@@ -1,5 +1,6 @@
 use crate::model::{
-    ActionResult, ApiEnvelope, ExecutionPlan, InstalledPackage, PackageCandidate, ProviderStatus,
+    ActionResult, ApiEnvelope, ExecutionPlan, InstalledPackage, OutdatedPackage, PackageCandidate,
+    ProviderStatus,
 };
 use serde::Serialize;
 use std::io::IsTerminal;
@@ -123,6 +124,33 @@ pub fn print_list_human(packages: &[InstalledPackage], warnings: &[String]) {
         println!("{:<9} {:<32} {}", p.provider, truncate(&p.name, 31), ver);
     }
     println!("\nTotal: {} packages", packages.len());
+    print_warnings(warnings);
+}
+
+pub fn print_outdated_human(packages: &[OutdatedPackage], warnings: &[String]) {
+    if packages.is_empty() {
+        println!("All checked packages are up to date.");
+        print_warnings(warnings);
+        return;
+    }
+
+    println!(
+        "{:<9} {:<28} {:<16} {}",
+        "PROVIDER", "PACKAGE", "CURRENT", "LATEST"
+    );
+    println!("{}", "-".repeat(70));
+    for p in packages {
+        let cur = p.current_version.as_deref().unwrap_or("-");
+        let lat = p.latest_version.as_deref().unwrap_or("-");
+        println!(
+            "{:<9} {:<28} {:<16} {}",
+            p.provider.as_str(),
+            truncate(&p.name, 27),
+            truncate(cur, 15),
+            lat
+        );
+    }
+    println!("\nTotal outdated: {} packages", packages.len());
     print_warnings(warnings);
 }
 

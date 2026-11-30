@@ -15,7 +15,7 @@ use crate::manifest::Manifest;
 use crate::model::{ActionKind, ProviderId};
 use crate::output::{
     print_doctor_human, print_json_err, print_json_ok, print_list_human, print_ndjson_event,
-    print_plan_human, print_result_human, print_search_human, stdin_is_tty,
+    print_outdated_human, print_plan_human, print_result_human, print_search_human, stdin_is_tty,
 };
 use crate::providers::ProviderRegistry;
 use clap::Parser;
@@ -286,7 +286,7 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Commands::Add {
+        Commands::Install {
             target,
             provider,
             dry_run,
@@ -306,7 +306,7 @@ async fn main() -> ExitCode {
             )
             .await
         }
-        Commands::Remove {
+        Commands::Uninstall {
             target,
             provider,
             dry_run,
@@ -332,21 +332,148 @@ async fn main() -> ExitCode {
             dry_run,
         } => {
             let effective_target = target.unwrap_or_else(|| "*".to_string());
-            run_mutating_action(
-                ActionKind::Update,
-                &effective_target,
-                provider,
-                dry_run,
-                cli.json,
-                cli.ndjson,
-                cli.yes,
-                cli.allow_elevation,
-                &config,
-                config_warnings,
-                &registry,
-            )
-            .await
+            if effective_target == "*" {
+                run_update_all(
+                    provider,
+                    dry_run,
+                    cli.json,
+                    cli.ndjson,
+                    cli.yes,
+                    cli.allow_elevation,
+                    &config,
+                    config_warnings,
+                    &registry,
+                )
+                .await
+            } else {
+                run_mutating_action(
+                    ActionKind::Update,
+                    &effective_target,
+                    provider,
+                    dry_run,
+                    cli.json,
+                    cli.ndjson,
+                    cli.yes,
+                    cli.allow_elevation,
+                    &config,
+                    config_warnings,
+                    &registry,
+                )
+                .await
+            }
         }
+        Commands::Outdated { r#in } => {
+            let (outdated, mut warnings) = registry.outdated_all(&r#in, &config).await;
+            warnings.extend(config_warnings);
+            if cli.json {
+                print_json_ok(outdated, warnings);
+            } else {
+                print_outdated_human(&outdated, &warnings);
+            }
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_update_all(
+    provider: Option<ProviderId>,
+    dry_run: bool,
+    json: bool,
+    ndjson: bool,
+    yes: bool,
+    allow_elevation: bool,
+    config: &BlazyConfig,
+    config_warnings: Vec<String>,
+    registry: &ProviderRegistry,
+) -> ExitCode {
+    let (plans, mut warnings) = match registry
+        .plan_update_all(provider, allow_elevation, config)
+        .await
+    {
+        Ok(v) => v,
+        Err(err) => {
+            emit_error(json, "UPDATE_ALL_FAILED", &err, suggest_remediation(&err));
+            return ExitCode::FAILURE;
+        }
+    };
+    warnings.extend(config_warnings);
+
+    if dry_run {
+        if ndjson {
+            for p in &plans {
+                print_ndjson_event("plan", p);
+            }
+        } else if json {
+            print_json_ok(plans, warnings);
+        } else {
+            println!("Update-all plan ({} providers):", plans.len());
+            for p in &plans {
+                println!("  - {} -> {}", p.provider.as_str(), p.command_line());
+            }
+            for w in &warnings {
+                eprintln!("warning: {w}");
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if !json && !ndjson && !yes && stdin_is_tty() {
+        println!("Update-all plan ({} providers):", plans.len());
+        for p in &plans {
+            println!("  - {} -> {}", p.provider.as_str(), p.command_line());
+        }
+        if !confirm_prompt("\nProceed with updating all? [y/N]: ") {
+            println!("Aborted.");
+            return ExitCode::SUCCESS;
+        }
+    }
+
+    let mut results = Vec::new();
+    let mut all_ok = true;
+    for plan in plans {
+        if ndjson {
+            print_ndjson_event("plan", &plan);
+        }
+        let exec = if ndjson {
+            registry
+                .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
+                    print_ndjson_event(stream, serde_json::json!({ "line": line }));
+                })
+                .await
+        } else {
+            registry.execute_plan(plan, config, allow_elevation).await
+        };
+        match exec {
+            Ok(res) => {
+                if !res.success {
+                    all_ok = false;
+                }
+                if ndjson {
+                    print_ndjson_event("result", &res);
+                } else if !json {
+                    print_result_human(&res);
+                }
+                results.push(res);
+            }
+            Err(err) => {
+                all_ok = false;
+                if ndjson {
+                    print_ndjson_event("error", serde_json::json!({ "message": err }));
+                } else if !json {
+                    eprintln!("error: {err}");
+                }
+            }
+        }
+    }
+
+    if json {
+        print_json_ok(serde_json::json!({ "ok": all_ok, "results": results }), warnings);
+    }
+    if all_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

@@ -1,6 +1,7 @@
 pub mod cargo_pm;
 pub mod choco;
 pub mod exec;
+pub mod lang;
 pub mod node;
 pub mod python;
 pub mod scoop;
@@ -10,12 +11,13 @@ pub mod winget;
 use crate::catalog;
 use crate::config::BlazyConfig;
 use crate::model::{
-    ActionKind, ActionResult, ExecutionPlan, InstalledPackage, PackageCandidate, PackageTarget,
-    ProviderCapabilities, ProviderId, ProviderStatus,
+    ActionKind, ActionResult, ExecutionPlan, InstalledPackage, OutdatedPackage, PackageCandidate,
+    PackageTarget, ProviderCapabilities, ProviderId, ProviderStatus,
 };
 use crate::providers::cargo_pm::CargoProvider;
 use crate::providers::choco::ChocoProvider;
 use crate::providers::exec::{find_executable, run_command, run_command_streaming};
+use crate::providers::lang::{LangKind, LangProvider};
 use crate::providers::node::{NodeKind, NodeProvider};
 use crate::providers::python::{PythonKind, PythonProvider};
 use crate::providers::scoop::ScoopProvider;
@@ -33,6 +35,9 @@ pub trait Provider: Send + Sync {
     async fn detect(&self) -> ProviderStatus;
     async fn search(&self, query: &str, timeout_secs: u64) -> Result<Vec<PackageCandidate>, String>;
     async fn list(&self, timeout_secs: u64) -> Result<Vec<InstalledPackage>, String>;
+    async fn outdated(&self, _timeout_secs: u64) -> Result<Vec<OutdatedPackage>, String> {
+        Ok(Vec::new())
+    }
     fn plan(&self, action: ActionKind, target: &PackageTarget) -> Result<ExecutionPlan, String>;
 }
 
@@ -70,9 +75,12 @@ impl ProviderRegistry {
                 Arc::new(UnixProvider { kind: UnixKind::Dnf }),
                 Arc::new(NodeProvider { kind: NodeKind::Pnpm }),
                 Arc::new(NodeProvider { kind: NodeKind::Npm }),
+                Arc::new(LangProvider { kind: LangKind::Bun }),
                 Arc::new(PythonProvider { kind: PythonKind::Uv }),
                 Arc::new(PythonProvider { kind: PythonKind::Pip }),
                 Arc::new(CargoProvider),
+                Arc::new(LangProvider { kind: LangKind::Go }),
+                Arc::new(LangProvider { kind: LangKind::Dotnet }),
             ],
         }
     }
@@ -206,6 +214,106 @@ impl ProviderRegistry {
         });
 
         (packages, warnings)
+    }
+
+    pub async fn outdated_all(
+        &self,
+        filter: &[ProviderId],
+        config: &BlazyConfig,
+    ) -> (Vec<OutdatedPackage>, Vec<String>) {
+        let statuses = self.detect_all().await;
+        let mut set = JoinSet::new();
+        let mut warnings = Vec::new();
+
+        for status in statuses {
+            if !status.available || config.is_denied(status.id) {
+                continue;
+            }
+            if !filter.is_empty() && !filter.contains(&status.id) {
+                continue;
+            }
+            if let Some(provider) = self.get(status.id) {
+                let timeout = config.query_timeout_secs;
+                set.spawn(async move { (provider.id(), provider.outdated(timeout).await) });
+            }
+        }
+
+        let mut outdated = Vec::new();
+        while let Some(res) = set.join_next().await {
+            match res {
+                Ok((_, Ok(mut list))) => outdated.append(&mut list),
+                Ok((id, Err(err))) => warnings.push(format!("{id}: {err}")),
+                Err(err) => warnings.push(format!("outdated task failed: {err}")),
+            }
+        }
+
+        outdated.sort_by(|a, b| {
+            a.provider
+                .as_str()
+                .cmp(b.provider.as_str())
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+
+        (outdated, warnings)
+    }
+
+    pub async fn plan_update_all(
+        &self,
+        forced_provider: Option<ProviderId>,
+        allow_elevation: bool,
+        config: &BlazyConfig,
+    ) -> Result<(Vec<ExecutionPlan>, Vec<String>), String> {
+        let statuses = self.detect_all().await;
+        let target = PackageTarget {
+            explicit_provider: forced_provider,
+            name: "*".to_string(),
+            version: None,
+        };
+
+        if let Some(id) = forced_provider {
+            if config.is_denied(id) {
+                return Err(format!("provider '{id}' is denied by policy"));
+            }
+            let status = statuses
+                .iter()
+                .find(|s| s.id == id)
+                .ok_or_else(|| format!("unknown provider '{id}'"))?;
+            if !status.available {
+                return Err(format!("provider '{id}' is not installed or not on PATH"));
+            }
+            let provider = self.get(id).ok_or_else(|| format!("provider '{id}' missing"))?;
+            return Ok((vec![provider.plan(ActionKind::Update, &target)?], Vec::new()));
+        }
+
+        let mut plans = Vec::new();
+        let mut warnings = Vec::new();
+        let allow_elev = config.allow_elevation || allow_elevation;
+
+        for status in statuses {
+            if !status.available
+                || config.is_denied(status.id)
+                || !status.capabilities.supports_update_all
+            {
+                continue;
+            }
+            if let Some(provider) = self.get(status.id) {
+                if let Ok(plan) = provider.plan(ActionKind::Update, &target) {
+                    if plan.requires_elevation && !allow_elev {
+                        warnings.push(format!(
+                            "Skipping '{}' in `update *` because it may require elevation (pass --allow-elevation to include)",
+                            status.id
+                        ));
+                        continue;
+                    }
+                    plans.push(plan);
+                }
+            }
+        }
+
+        if plans.is_empty() {
+            return Err("no eligible package managers found for `update *`".to_string());
+        }
+        Ok((plans, warnings))
     }
 
     pub async fn resolve_and_plan(
