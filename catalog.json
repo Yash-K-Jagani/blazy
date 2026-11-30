@@ -1,0 +1,75 @@
+[
+  {
+    "canonical": "ripgrep",
+    "aliases": ["rg"],
+    "binary": "rg",
+    "summary": "Fast recursive regex line search tool",
+    "mappings": [
+      { "provider": "scoop", "package_id": "ripgrep" },
+      { "provider": "brew", "package_id": "ripgrep" },
+      { "provider": "winget", "package_id": "BurntSushi.ripgrep.MSVC" },
+      { "provider": "apt", "package_id": "ripgrep" },
+      { "provider": "cargo", "package_id": "ripgrep" }
+    ]
+  },
+  {
+    "canonical": "kubectl",
+    "aliases": ["k8s"],
+    "binary": "kubectl",
+    "summary": "Kubernetes command-line tool",
+    "mappings": [
+      { "provider": "scoop", "package_id": "kubectl" },
+      { "provider": "brew", "package_id": "kubectl" },
+      { "provider": "winget", "package_id": "Kubernetes.kubectl" },
+      { "provider": "choco", "package_id": "kubernetes-cli" }
+    ]
+  },
+  {
+    "canonical": "terraform",
+    "aliases": ["tf"],
+    "binary": "terraform",
+    "summary": "Infrastructure as Code CLI tool",
+    "mappings": [
+      { "provider": "scoop", "package_id": "terraform" },
+      { "provider": "brew", "package_id": "terraform" },
+      { "provider": "winget", "package_id": "Hashicorp.Terraform" },
+      { "provider": "choco", "package_id": "terraform" }
+    ]
+  },
+  {
+    "canonical": "sqlite",
+    "aliases": ["sqlite3"],
+    "binary": "sqlite3",
+    "summary": "Self-contained SQL database engine CLI",
+    "mappings": [
+      { "provider": "scoop", "package_id": "sqlite" },
+      { "provider": "brew", "package_id": "sqlite" },
+      { "provider": "winget", "package_id": "SQLite.SQLite" },
+      { "provider": "apt", "package_id": "sqlite3" }
+    ]
+  },
+  {
+    "canonical": "delta",
+    "aliases": ["git-delta"],
+    "binary": "delta",
+    "summary": "Syntax-highlighting pager for git and diff output",
+    "mappings": [
+      { "provider": "scoop", "package_id": "delta" },
+      { "provider": "brew", "package_id": "git-delta" },
+      { "provider": "winget", "package_id": "dandavison.delta" },
+      { "provider": "cargo", "package_id": "git-delta" }
+    ]
+  },
+  {
+    "canonical": "eza",
+    "aliases": [],
+    "binary": "eza",
+    "summary": "Modern, maintained replacement for ls",
+    "mappings": [
+      { "provider": "scoop", "package_id": "eza" },
+      { "provider": "brew", "package_id": "eza" },
+      { "provider": "winget", "package_id": "eza-community.eza" },
+      { "provider": "cargo", "package_id": "eza" }
+    ]
+  }
+]

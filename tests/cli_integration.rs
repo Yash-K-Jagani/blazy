@@ -128,13 +128,34 @@ fn cli_json_doctor_schema_contract() {
     assert_eq!(json["schema_version"], "1.0");
     assert_eq!(json["ok"], true);
     let providers = json["data"].as_array().expect("providers array");
-    assert_eq!(providers.len(), 26);
+    assert_eq!(providers.len(), 28);
     for p in providers {
         assert!(p["id"].is_string());
         assert!(p["display_name"].is_string());
         assert!(p["available"].is_boolean());
         assert!(p["capabilities"].is_object());
     }
+}
+
+#[test]
+fn cli_inspect_and_env_json_smoke() {
+    let inspect = Command::new(blazy_bin())
+        .args(["--json", "inspect", "rg"])
+        .output()
+        .expect("failed to run blazy inspect");
+    assert!(inspect.status.success());
+    let j: Value = serde_json::from_slice(&inspect.stdout).unwrap();
+    assert_eq!(j["ok"], true);
+    assert_eq!(j["data"]["catalog"]["canonical"], "ripgrep");
+
+    let env_out = Command::new(blazy_bin())
+        .args(["--json", "env"])
+        .output()
+        .expect("failed to run blazy env");
+    assert!(env_out.status.success());
+    let ej: Value = serde_json::from_slice(&env_out.stdout).unwrap();
+    assert_eq!(ej["ok"], true);
+    assert!(ej["data"]["project"]["markers"].is_array());
 }
 
 #[test]

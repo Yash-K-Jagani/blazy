@@ -1,4 +1,42 @@
+use crate::config::BlazyConfig;
 use crate::model::{PackageCandidate, ProviderId};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DynamicCatalogMapping {
+    pub provider: ProviderId,
+    pub package_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DynamicCatalogEntry {
+    pub canonical: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    pub binary: String,
+    pub summary: String,
+    pub mappings: Vec<DynamicCatalogMapping>,
+}
+
+static USER_CATALOG: OnceLock<Vec<DynamicCatalogEntry>> = OnceLock::new();
+
+fn user_catalog() -> &'static [DynamicCatalogEntry] {
+    USER_CATALOG.get_or_init(|| {
+        let path = BlazyConfig::global_config_path()
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("catalog.json");
+        if !path.exists() {
+            return Vec::new();
+        }
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Vec<DynamicCatalogEntry>>(&raw).ok())
+            .unwrap_or_default()
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -410,6 +448,30 @@ pub static CATALOG: &[CatalogEntry] = &[
         ],
     },
 ];
+
+pub fn lookup_dynamic(query: &str) -> Option<DynamicCatalogEntry> {
+    let q = query.trim().to_ascii_lowercase();
+    if let Some(hit) = user_catalog().iter().find(|entry| {
+        entry.canonical.eq_ignore_ascii_case(&q)
+            || entry.aliases.iter().any(|a| a.eq_ignore_ascii_case(&q))
+    }) {
+        return Some(hit.clone());
+    }
+    lookup(&q).map(|e| DynamicCatalogEntry {
+        canonical: e.canonical.to_string(),
+        aliases: e.aliases.iter().map(|s| (*s).to_string()).collect(),
+        binary: e.binary.to_string(),
+        summary: e.summary.to_string(),
+        mappings: e
+            .mappings
+            .iter()
+            .map(|m| DynamicCatalogMapping {
+                provider: m.provider,
+                package_id: m.package_id.to_string(),
+            })
+            .collect(),
+    })
+}
 
 pub fn lookup(query: &str) -> Option<&'static CatalogEntry> {
     let q = query.trim().to_ascii_lowercase();

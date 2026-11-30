@@ -287,6 +287,26 @@ pub enum Commands {
         action: CatalogAction,
     },
 
+    /// Inspect package metadata, catalog mappings, PATH status, and safety notes before installing
+    Inspect {
+        /// Package name or target (e.g. rg, python, github:sharkdp/fd)
+        target: String,
+
+        /// Force a specific provider
+        #[arg(long)]
+        provider: Option<ProviderId>,
+    },
+
+    /// Emit shell environment exports for local project toolchains (.venv, node_modules/.bin, blazy.toml)
+    Env {
+        /// Target shell syntax
+        #[arg(long, value_enum)]
+        shell: Option<EnvShell>,
+    },
+
+    /// Open an interactive terminal dashboard for doctor, outdated, audit, search, and sync
+    Ui,
+
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
 }
@@ -298,6 +318,13 @@ pub enum SkillClient {
     Opencode,
     Cursor,
     Antigravity,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum EnvShell {
+    Pwsh,
+    Bash,
+    Zsh,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

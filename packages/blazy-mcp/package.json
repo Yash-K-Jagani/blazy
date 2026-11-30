@@ -1,0 +1,16 @@
+{
+  "name": "blazy-mcp",
+  "version": "0.3.0",
+  "description": "Zero-install MCP server launcher for blazy (downloads and runs the native blazy binary over stdio)",
+  "bin": {
+    "blazy-mcp": "bin/blazy-mcp.js"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Yash-K-Jagani/blazy"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -12,6 +12,8 @@ pub enum UnixKind {
     Apt,
     Pacman,
     Dnf,
+    Apk,
+    Zypper,
     Nix,
     Mise,
     Flatpak,
@@ -29,6 +31,8 @@ impl UnixKind {
             UnixKind::Apt => ProviderId::Apt,
             UnixKind::Pacman => ProviderId::Pacman,
             UnixKind::Dnf => ProviderId::Dnf,
+            UnixKind::Apk => ProviderId::Apk,
+            UnixKind::Zypper => ProviderId::Zypper,
             UnixKind::Nix => ProviderId::Nix,
             UnixKind::Mise => ProviderId::Mise,
             UnixKind::Flatpak => ProviderId::Flatpak,
@@ -42,6 +46,8 @@ impl UnixKind {
             UnixKind::Apt => "APT (Debian/Ubuntu)",
             UnixKind::Pacman => "Pacman (Arch)",
             UnixKind::Dnf => "DNF (Fedora/RHEL)",
+            UnixKind::Apk => "APK (Alpine Linux)",
+            UnixKind::Zypper => "Zypper (openSUSE)",
             UnixKind::Nix => "Nix (profiles)",
             UnixKind::Mise => "mise (polyglot runtime manager)",
             UnixKind::Flatpak => "Flatpak",
@@ -55,6 +61,8 @@ impl UnixKind {
             UnixKind::Apt => "apt-get",
             UnixKind::Pacman => "pacman",
             UnixKind::Dnf => "dnf",
+            UnixKind::Apk => "apk",
+            UnixKind::Zypper => "zypper",
             UnixKind::Nix => "nix",
             UnixKind::Mise => "mise",
             UnixKind::Flatpak => "flatpak",
@@ -65,7 +73,12 @@ impl UnixKind {
     fn needs_elevation(self) -> bool {
         matches!(
             self,
-            UnixKind::Apt | UnixKind::Pacman | UnixKind::Dnf | UnixKind::Snap
+            UnixKind::Apt
+                | UnixKind::Pacman
+                | UnixKind::Dnf
+                | UnixKind::Apk
+                | UnixKind::Zypper
+                | UnixKind::Snap
         )
     }
 }
@@ -86,6 +99,8 @@ impl Provider for UnixProvider {
             UnixKind::Apt => &["apt-get"],
             UnixKind::Pacman => &["pacman"],
             UnixKind::Dnf => &["dnf"],
+            UnixKind::Apk => &["apk"],
+            UnixKind::Zypper => &["zypper"],
             UnixKind::Nix => &["nix"],
             UnixKind::Mise => &["mise"],
             UnixKind::Flatpak => &["flatpak"],
@@ -136,6 +151,22 @@ impl Provider for UnixProvider {
                     return Ok(Vec::new());
                 }
                 Ok(parse_dnf_search(&out.stdout, query))
+            }
+            UnixKind::Apk => {
+                let bin = find_executable(&["apk"]).ok_or_else(|| "apk not found".to_string())?;
+                let out = run_command(&bin, &["search".into(), query.into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_apk_search(&out.stdout, query))
+            }
+            UnixKind::Zypper => {
+                let bin = find_executable(&["zypper"]).ok_or_else(|| "zypper not found".to_string())?;
+                let out = run_command(&bin, &["search".into(), query.into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_zypper_search(&out.stdout, query))
             }
             UnixKind::Nix => {
                 let bin = find_executable(&["nix"]).ok_or_else(|| "nix not found".to_string())?;
@@ -289,6 +320,30 @@ impl Provider for UnixProvider {
                     })
                     .collect())
             }
+            UnixKind::Apk => {
+                let bin = find_executable(&["apk"]).ok_or_else(|| "apk not found".to_string())?;
+                let out = run_command(&bin, &["info".into(), "-v".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_apk_info(&out.stdout))
+            }
+            UnixKind::Zypper => {
+                let bin = find_executable(&["zypper"]).ok_or_else(|| "zypper not found".to_string())?;
+                let out = run_command(&bin, &["packages".into(), "--installed-only".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_zypper_search(&out.stdout, "")
+                    .into_iter()
+                    .map(|c| InstalledPackage {
+                        provider: ProviderId::Zypper,
+                        id: c.id,
+                        name: c.name,
+                        version: c.version,
+                    })
+                    .collect())
+            }
             UnixKind::Nix => {
                 let bin = find_executable(&["nix"]).ok_or_else(|| "nix not found".to_string())?;
                 let out = run_command(&bin, &["profile".into(), "list".into()], timeout_secs).await?;
@@ -426,6 +481,36 @@ impl Provider for UnixProvider {
                             args.extend(["upgrade".into(), "-y".into()]);
                         } else {
                             args.extend(["upgrade".into(), "-y".into(), target.name.clone()]);
+                        }
+                    }
+                }
+                ("sudo".to_string(), args)
+            }
+            UnixKind::Apk => {
+                let mut args = vec![bin.to_string()];
+                match action {
+                    ActionKind::Add => args.extend(["add".into(), target.name.clone()]),
+                    ActionKind::Remove => args.extend(["del".into(), target.name.clone()]),
+                    ActionKind::Update => {
+                        if target.name == "*" {
+                            args.push("upgrade".into());
+                        } else {
+                            args.extend(["upgrade".into(), target.name.clone()]);
+                        }
+                    }
+                }
+                ("sudo".to_string(), args)
+            }
+            UnixKind::Zypper => {
+                let mut args = vec![bin.to_string()];
+                match action {
+                    ActionKind::Add => args.extend(["install".into(), "-y".into(), target.name.clone()]),
+                    ActionKind::Remove => args.extend(["remove".into(), "-y".into(), target.name.clone()]),
+                    ActionKind::Update => {
+                        if target.name == "*" {
+                            args.extend(["update".into(), "-y".into()]);
+                        } else {
+                            args.extend(["update".into(), "-y".into(), target.name.clone()]);
                         }
                     }
                 }
@@ -708,4 +793,86 @@ mod tests {
         assert_eq!(m[0].name, "node");
         assert_eq!(m[0].version.as_deref(), Some("22.11.0"));
     }
+
+    #[test]
+    fn parses_apk_and_zypper_outputs() {
+        let apk_s = "ripgrep-14.1.1-r0\nfd-10.2.0-r1\n";
+        let res = parse_apk_search(apk_s, "ripgrep");
+        assert_eq!(res.len(), 2);
+        assert_eq!(res[0].name, "ripgrep");
+        assert_eq!(res[0].version.as_deref(), Some("14.1.1-r0"));
+
+        let zyp = "S | Name | Summary | Type\n--+------+---------+-----\ni | ripgrep | Search tool | package\n";
+        let z = parse_zypper_search(zyp, "ripgrep");
+        assert_eq!(z.len(), 1);
+        assert_eq!(z[0].name, "ripgrep");
+    }
+}
+
+pub fn parse_apk_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let parts: Vec<&str> = trimmed.rsplitn(3, '-').collect();
+            let (name, ver) = if parts.len() == 3 {
+                (parts[2], Some(format!("{}-{}", parts[1], parts[0])))
+            } else {
+                (trimmed, None)
+            };
+            let (exact_match, score) = score_match(name, name, query, 82);
+            Some(PackageCandidate {
+                provider: ProviderId::Apk,
+                id: name.to_string(),
+                name: name.to_string(),
+                version: ver,
+                description: None,
+                exact_match,
+                score,
+            })
+        })
+        .collect()
+}
+
+pub fn parse_apk_info(stdout: &str) -> Vec<InstalledPackage> {
+    parse_apk_search(stdout, "")
+        .into_iter()
+        .map(|c| InstalledPackage {
+            provider: ProviderId::Apk,
+            id: c.id,
+            name: c.name,
+            version: c.version,
+        })
+        .collect()
+}
+
+pub fn parse_zypper_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("S ") || trimmed.starts_with("--") || !trimmed.contains('|') {
+                return None;
+            }
+            let cols: Vec<&str> = trimmed.split('|').map(str::trim).collect();
+            if cols.len() < 3 {
+                return None;
+            }
+            let name = cols[1];
+            let desc = cols[2];
+            let (exact_match, score) = score_match(name, name, query, 80);
+            Some(PackageCandidate {
+                provider: ProviderId::Zypper,
+                id: name.to_string(),
+                name: name.to_string(),
+                version: None,
+                description: if desc.is_empty() { None } else { Some(desc.to_string()) },
+                exact_match,
+                score,
+            })
+        })
+        .collect()
 }

@@ -14,6 +14,8 @@ pub enum ProviderId {
     Apt,
     Pacman,
     Dnf,
+    Apk,
+    Zypper,
     Nix,
     Mise,
     Flatpak,
@@ -36,7 +38,7 @@ pub enum ProviderId {
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 26] = [
+    pub const ALL: [ProviderId; 28] = [
         ProviderId::Scoop,
         ProviderId::Winget,
         ProviderId::Choco,
@@ -44,6 +46,8 @@ impl ProviderId {
         ProviderId::Apt,
         ProviderId::Pacman,
         ProviderId::Dnf,
+        ProviderId::Apk,
+        ProviderId::Zypper,
         ProviderId::Nix,
         ProviderId::Mise,
         ProviderId::Flatpak,
@@ -74,6 +78,8 @@ impl ProviderId {
             ProviderId::Apt => "apt",
             ProviderId::Pacman => "pacman",
             ProviderId::Dnf => "dnf",
+            ProviderId::Apk => "apk",
+            ProviderId::Zypper => "zypper",
             ProviderId::Nix => "nix",
             ProviderId::Mise => "mise",
             ProviderId::Flatpak => "flatpak",
@@ -105,6 +111,8 @@ impl ProviderId {
             | ProviderId::Apt
             | ProviderId::Pacman
             | ProviderId::Dnf
+            | ProviderId::Apk
+            | ProviderId::Zypper
             | ProviderId::Nix
             | ProviderId::Mise
             | ProviderId::Flatpak
@@ -143,6 +151,8 @@ impl FromStr for ProviderId {
             "apt" | "apt-get" => Ok(ProviderId::Apt),
             "pacman" => Ok(ProviderId::Pacman),
             "dnf" => Ok(ProviderId::Dnf),
+            "apk" => Ok(ProviderId::Apk),
+            "zypper" => Ok(ProviderId::Zypper),
             "nix" => Ok(ProviderId::Nix),
             "mise" | "rtx" => Ok(ProviderId::Mise),
             "flatpak" => Ok(ProviderId::Flatpak),

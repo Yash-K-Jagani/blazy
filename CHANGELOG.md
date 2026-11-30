@@ -2,6 +2,15 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.3.0] - 2026-11-30
+
+### Added
+- **Parallel Execution:** `blazy update *` and `blazy sync` now run independent provider operations concurrently via `JoinSet`.
+- **Dynamic Catalog & Inspection:** Added `catalog.json` runtime loading (`~/.config/blazy/catalog.json`) and `blazy inspect <pkg>` pre-install diagnostics.
+- **28 Providers:** Added Alpine Linux `apk` and openSUSE `zypper` with parser unit tests.
+- **Project Environment & Interactive Dashboard:** Added `blazy env [--shell pwsh|bash|zsh]` and interactive `blazy ui`.
+- **Zero-Install MCP Launcher:** Added `packages/blazy-mcp` (`npx -y blazy-mcp`) and automated Scoop/Homebrew sync in `release.yml`.
+
 ## [0.2.5] - 2026-11-30
 
 ### Added

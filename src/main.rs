@@ -13,7 +13,7 @@ mod output;
 mod providers;
 mod runner;
 
-use crate::cli::{CatalogAction, Cli, Commands, SkillClient};
+use crate::cli::{CatalogAction, Cli, Commands, EnvShell, SkillClient};
 use crate::commands::{
     agent_skill_markdown, confirm_prompt, emit_error, handle_config_command, print_doctor_summary,
     run_mutating_action, run_sync, run_update_all, suggest_remediation,
@@ -797,6 +797,94 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                 }
             }
         },
+        Commands::Inspect { target, provider } => {
+            let entry = catalog::lookup_dynamic(&target);
+            let which = entry
+                .as_ref()
+                .map(|e| diagnostics::inspect_which(&e.binary))
+                .unwrap_or_else(|| diagnostics::inspect_which(&target));
+            let plan_res = registry
+                .resolve_and_plan(ActionKind::Add, &target, provider, &config)
+                .await;
+
+            if cli.json {
+                let payload = serde_json::json!({
+                    "target": target,
+                    "catalog": entry,
+                    "path_status": which,
+                    "plan": plan_res.as_ref().ok().map(|(p, _)| p),
+                    "plan_error": plan_res.as_ref().err(),
+                });
+                print_json_ok(payload, config_warnings);
+            } else {
+                println!("Inspect: {target}");
+                if let Some(ref e) = entry {
+                    println!("  Canonical: {} ({})", e.canonical, e.summary);
+                    println!("  Binary:    {}", e.binary);
+                    let maps: Vec<String> = e
+                        .mappings
+                        .iter()
+                        .map(|m| format!("{}:{}", m.provider, m.package_id))
+                        .collect();
+                    println!("  Mappings:  {}", maps.join(", "));
+                }
+                if let Some(first) = which.matches.first() {
+                    println!(
+                        "  On PATH:   {} ({})",
+                        first.path,
+                        first.likely_provider.as_deref().unwrap_or("unknown")
+                    );
+                } else {
+                    println!("  On PATH:   not installed");
+                }
+                match plan_res {
+                    Ok((plan, _)) => {
+                        println!("  Best Plan: {} -> {}", plan.provider, plan.command_line());
+                        println!(
+                            "  Elevation: {}",
+                            if plan.requires_elevation { "may require admin/sudo" } else { "user-space (safe)" }
+                        );
+                    }
+                    Err(err) => println!("  Plan:      unavailable ({err})"),
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Env { shell } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let ctx = runner::detect_project_context(&cwd);
+            let mut extra_bins: Vec<String> = Vec::new();
+            for rel in ["node_modules/.bin", ".venv/Scripts", ".venv/bin", "target/debug"] {
+                let p = cwd.join(rel);
+                if p.is_dir() {
+                    extra_bins.push(p.display().to_string());
+                }
+            }
+            let use_pwsh = match shell {
+                Some(EnvShell::Pwsh) => true,
+                Some(EnvShell::Bash | EnvShell::Zsh) => false,
+                None => cfg!(windows),
+            };
+            if cli.json {
+                print_json_ok(
+                    serde_json::json!({
+                        "project": ctx,
+                        "path_entries": extra_bins
+                    }),
+                    config_warnings,
+                );
+            } else if extra_bins.is_empty() {
+                println!("# No local project bin directories detected in {}", cwd.display());
+            } else if use_pwsh {
+                let joined = extra_bins.join(";");
+                println!("$env:PATH = \"{joined};$env:PATH\"");
+            } else {
+                let joined = extra_bins.join(":");
+                println!("export PATH=\"{joined}:$PATH\"");
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Ui => commands::run_interactive_ui(&config, &registry).await,
     }
 }
 

@@ -31,6 +31,8 @@ impl Default for BlazyConfig {
                 ProviderId::Apt,
                 ProviderId::Pacman,
                 ProviderId::Dnf,
+                ProviderId::Apk,
+                ProviderId::Zypper,
                 ProviderId::Mise,
                 ProviderId::Nix,
                 ProviderId::Flatpak,

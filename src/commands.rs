@@ -69,57 +69,60 @@ pub async fn run_update_all(
 
     let mut results = Vec::new();
     let mut all_ok = true;
-    for plan in plans {
-        if ndjson {
+    if ndjson {
+        for plan in plans {
             print_ndjson_event("plan", &plan);
-        }
-        let exec = if ndjson {
-            registry
+            match registry
                 .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
                     print_ndjson_event(stream, serde_json::json!({ "line": line }));
                 })
                 .await
-        } else if !json {
-            registry
-                .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
-                    if stream == "stderr" {
-                        eprintln!("{line}");
-                    } else {
-                        println!("{line}");
+            {
+                Ok(res) => {
+                    if !res.success {
+                        all_ok = false;
                     }
-                })
-                .await
-        } else {
-            registry.execute_plan(plan, config, allow_elevation).await
-        };
-        match exec {
-            Ok(res) => {
-                if !res.success {
-                    all_ok = false;
-                }
-                if ndjson {
                     print_ndjson_event("result", &res);
-                } else if !json {
-                    if res.success {
-                        println!(
-                            "[ok] {} {}:{} ({}ms)",
-                            res.plan.action, res.plan.provider, res.plan.target, res.duration_ms
-                        );
-                    } else {
-                        eprintln!(
-                            "[failed] {} {}:{} exited with {:?} ({}ms)",
-                            res.plan.action, res.plan.provider, res.plan.target, res.exit_code, res.duration_ms
-                        );
+                    results.push(res);
+                }
+                Err(err) => {
+                    all_ok = false;
+                    print_ndjson_event("error", serde_json::json!({ "message": err }));
+                }
+            }
+        }
+    } else {
+        // Execute independent provider updates concurrently for speed
+        let mut set = tokio::task::JoinSet::new();
+        for plan in plans {
+            let cfg = config.clone();
+            set.spawn(async move {
+                let reg = ProviderRegistry::new();
+                reg.execute_plan(plan, &cfg, allow_elevation).await
+            });
+        }
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok(Ok(res)) => {
+                    if !res.success {
+                        all_ok = false;
+                    }
+                    if !json {
+                        print_result_human(&res);
+                    }
+                    results.push(res);
+                }
+                Ok(Err(err)) => {
+                    all_ok = false;
+                    if !json {
+                        eprintln!("error: {err}");
                     }
                 }
-                results.push(res);
-            }
-            Err(err) => {
-                all_ok = false;
-                if ndjson {
-                    print_ndjson_event("error", serde_json::json!({ "message": err }));
-                } else if !json {
-                    eprintln!("error: {err}");
+                Err(err) => {
+                    all_ok = false;
+                    if !json {
+                        eprintln!("error: update task failed: {err}");
+                    }
                 }
             }
         }
@@ -133,6 +136,67 @@ pub async fn run_update_all(
     } else {
         ExitCode::FAILURE
     }
+}
+
+pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistry) -> ExitCode {
+    loop {
+        println!("\n=== blazy interactive dashboard ===");
+        println!("  [1] Doctor (environment & providers)");
+        println!("  [2] Check Outdated packages");
+        println!("  [3] Audit Cross-Provider Duplicates");
+        println!("  [4] Search & Plan Install");
+        println!("  [5] Sync blazy.toml (dry-run)");
+        println!("  [q] Quit");
+        print!("\nChoose an option: ");
+        let _ = io::stdout().flush();
+
+        let mut choice = String::new();
+        if io::stdin().read_line(&mut choice).is_err() {
+            break;
+        }
+        match choice.trim().to_ascii_lowercase().as_str() {
+            "1" => {
+                let statuses = registry.detect_all().await;
+                crate::output::print_doctor_human(&statuses, &[]);
+                print_doctor_summary();
+            }
+            "2" => {
+                let (outdated, warnings) = registry.outdated_all(&[], config).await;
+                crate::output::print_outdated_human(&outdated, &warnings);
+            }
+            "3" => {
+                let (installed, _) = registry.list_all(&[], config).await;
+                let dups = diagnostics::find_duplicates(&installed);
+                if dups.is_empty() {
+                    println!("Audit clean: 0 duplicates across {} packages.", installed.len());
+                } else {
+                    for d in dups {
+                        println!("  - {}: {}", d.canonical, d.recommendation);
+                    }
+                }
+            }
+            "4" => {
+                print!("Enter package name to search: ");
+                let _ = io::stdout().flush();
+                let mut q = String::new();
+                if io::stdin().read_line(&mut q).is_ok() {
+                    let q = q.trim();
+                    if !q.is_empty() {
+                        let (raw, warnings) = registry.search_all(q, &[], config).await;
+                        let mut cands = crate::providers::filter_plausible_candidates(raw, q);
+                        cands.truncate(10);
+                        crate::output::print_search_human(&cands, &warnings);
+                    }
+                }
+            }
+            "5" => {
+                let _ = run_sync("blazy.toml", true, false, false, false, false, config, vec![], registry).await;
+            }
+            "q" | "quit" | "exit" => break,
+            _ => println!("Unknown option."),
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -606,21 +670,51 @@ pub async fn run_sync(
         }
     }
 
+    // Group sync plans by provider so different providers run in parallel while same-provider installs stay serialized
+    let mut by_provider: std::collections::BTreeMap<ProviderId, Vec<crate::model::ExecutionPlan>> =
+        std::collections::BTreeMap::new();
+    for plan in plans {
+        by_provider.entry(plan.provider).or_default().push(plan);
+    }
+
+    let mut set = tokio::task::JoinSet::new();
+    for (_pid, provider_plans) in by_provider {
+        let cfg = config.clone();
+        set.spawn(async move {
+            let reg = ProviderRegistry::new();
+            let mut batch = Vec::new();
+            for plan in provider_plans {
+                batch.push(reg.execute_plan(plan, &cfg, allow_elevation).await);
+            }
+            batch
+        });
+    }
+
     let mut results = Vec::new();
     let mut all_ok = true;
-    for plan in plans {
-        match registry.execute_plan(plan, config, allow_elevation).await {
-            Ok(res) => {
-                if !res.success {
-                    all_ok = false;
+    while let Some(joined) = set.join_next().await {
+        match joined {
+            Ok(batch) => {
+                for item in batch {
+                    match item {
+                        Ok(res) => {
+                            if !res.success {
+                                all_ok = false;
+                            }
+                            if !json {
+                                print_result_human(&res);
+                            }
+                            results.push(res);
+                        }
+                        Err(err) => {
+                            emit_error(json, "SYNC_EXEC_FAILED", &err, suggest_remediation(&err));
+                            return ExitCode::FAILURE;
+                        }
+                    }
                 }
-                if !json {
-                    print_result_human(&res);
-                }
-                results.push(res);
             }
             Err(err) => {
-                emit_error(json, "SYNC_EXEC_FAILED", &err, suggest_remediation(&err));
+                emit_error(json, "SYNC_EXEC_FAILED", &err.to_string(), None);
                 return ExitCode::FAILURE;
             }
         }
@@ -634,4 +728,65 @@ pub async fn run_sync(
     } else {
         ExitCode::FAILURE
     }
+}
+
+pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistry) -> ExitCode {
+    loop {
+        println!("\n=== blazy interactive dashboard ===");
+        println!("  [1] Doctor (environment & providers)");
+        println!("  [2] Check Outdated packages");
+        println!("  [3] Audit Cross-Provider Duplicates");
+        println!("  [4] Search & Plan Install");
+        println!("  [5] Sync blazy.toml (dry-run)");
+        println!("  [q] Quit");
+        print!("\nChoose an option: ");
+        let _ = io::stdout().flush();
+
+        let mut choice = String::new();
+        if io::stdin().read_line(&mut choice).is_err() {
+            break;
+        }
+        match choice.trim().to_ascii_lowercase().as_str() {
+            "1" => {
+                let statuses = registry.detect_all().await;
+                crate::output::print_doctor_human(&statuses, &[]);
+                print_doctor_summary();
+            }
+            "2" => {
+                let (outdated, warnings) = registry.outdated_all(&[], config).await;
+                crate::output::print_outdated_human(&outdated, &warnings);
+            }
+            "3" => {
+                let (installed, _) = registry.list_all(&[], config).await;
+                let dups = diagnostics::find_duplicates(&installed);
+                if dups.is_empty() {
+                    println!("Audit clean: 0 duplicates across {} packages.", installed.len());
+                } else {
+                    for d in dups {
+                        println!("  - {}: {}", d.canonical, d.recommendation);
+                    }
+                }
+            }
+            "4" => {
+                print!("Enter package name to search: ");
+                let _ = io::stdout().flush();
+                let mut q = String::new();
+                if io::stdin().read_line(&mut q).is_ok() {
+                    let q = q.trim();
+                    if !q.is_empty() {
+                        let (raw, warnings) = registry.search_all(q, &[], config).await;
+                        let mut cands = crate::providers::filter_plausible_candidates(raw, q);
+                        cands.truncate(10);
+                        crate::output::print_search_human(&cands, &warnings);
+                    }
+                }
+            }
+            "5" => {
+                let _ = run_sync("blazy.toml", true, false, false, false, false, config, vec![], registry).await;
+            }
+            "q" | "quit" | "exit" => break,
+            _ => println!("Unknown option."),
+        }
+    }
+    ExitCode::SUCCESS
 }

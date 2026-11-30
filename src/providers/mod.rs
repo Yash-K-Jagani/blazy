@@ -145,6 +145,8 @@ impl ProviderRegistry {
                 Arc::new(UnixProvider { kind: UnixKind::Apt }),
                 Arc::new(UnixProvider { kind: UnixKind::Pacman }),
                 Arc::new(UnixProvider { kind: UnixKind::Dnf }),
+                Arc::new(UnixProvider { kind: UnixKind::Apk }),
+                Arc::new(UnixProvider { kind: UnixKind::Zypper }),
                 Arc::new(UnixProvider { kind: UnixKind::Nix }),
                 Arc::new(UnixProvider { kind: UnixKind::Mise }),
                 Arc::new(UnixProvider { kind: UnixKind::Flatpak }),
@@ -243,8 +245,20 @@ impl ProviderRegistry {
                 available_ids.push(status.id);
             }
         }
-        if let Some(entry) = catalog::lookup(query) {
-            candidates.extend(catalog::candidates_from_catalog(entry, &available_ids));
+        if let Some(entry) = catalog::lookup_dynamic(query) {
+            for (idx, m) in entry.mappings.iter().enumerate() {
+                if available_ids.contains(&m.provider) {
+                    candidates.push(PackageCandidate {
+                        provider: m.provider,
+                        id: m.package_id.clone(),
+                        name: entry.canonical.clone(),
+                        version: None,
+                        description: Some(format!("[catalog] {}", entry.summary)),
+                        exact_match: true,
+                        score: 250u32.saturating_sub(idx as u32 * 5),
+                    });
+                }
+            }
         }
 
         while let Some(res) = set.join_next().await {
@@ -445,8 +459,8 @@ impl ProviderRegistry {
         let mut warnings = Vec::new();
         match action {
             ActionKind::Add => {
-                // Fast-path: check curated cross-ecosystem catalog first (zero-network)
-                if let Some(entry) = catalog::lookup(&target.name) {
+                // Fast-path: check curated + synced cross-ecosystem catalog first (zero-network)
+                if let Some(entry) = catalog::lookup_dynamic(&target.name) {
                     let mut cat_matches: Vec<_> = entry
                         .mappings
                         .iter()
@@ -460,7 +474,7 @@ impl ProviderRegistry {
                     if let Some(best) = cat_matches.first() {
                         let resolved_target = PackageTarget {
                             explicit_provider: Some(best.provider),
-                            name: best.package_id.to_string(),
+                            name: best.package_id.clone(),
                             version: target.version.clone(),
                         };
                         let provider = self

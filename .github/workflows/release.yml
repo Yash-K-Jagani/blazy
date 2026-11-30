@@ -66,3 +66,25 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+      - name: Sync Scoop and Homebrew manifests (when RELEASE_PUSH_TOKEN is set)
+        if: ${{ secrets.RELEASE_PUSH_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          VER="${VERSION#v}"
+          WIN_SHA=$(grep 'blazy-windows-x86_64.zip' dist/SHA256SUMS.txt | awk '{print $1}')
+          LIN_SHA=$(grep 'blazy-linux-x86_64.tar.gz' dist/SHA256SUMS.txt | awk '{print $1}')
+          MAC_X64_SHA=$(grep 'blazy-macos-x86_64.tar.gz' dist/SHA256SUMS.txt | awk '{print $1}')
+          MAC_ARM_SHA=$(grep 'blazy-macos-aarch64.tar.gz' dist/SHA256SUMS.txt | awk '{print $1}')
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/Yash-K-Jagani/scoop-blazy.git" /tmp/scoop-blazy
+          sed -i "s/\"version\": \".*\"/\"version\": \"${VER}\"/" /tmp/scoop-blazy/bucket/blazy.json
+          sed -i "s|releases/download/v[^/]*/|releases/download/v${VER}/|g" /tmp/scoop-blazy/bucket/blazy.json
+          sed -i "s/\"hash\": \".*\"/\"hash\": \"${WIN_SHA}\"/" /tmp/scoop-blazy/bucket/blazy.json
+          git -C /tmp/scoop-blazy commit -am "chore: bump blazy to v${VER}" && git -C /tmp/scoop-blazy push || true
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/Yash-K-Jagani/homebrew-blazy.git" /tmp/homebrew-blazy
+          sed -i "s/version \".*\"/version \"${VER}\"/" /tmp/homebrew-blazy/Formula/blazy.rb
+          sed -i "s|releases/download/v[^/]*/|releases/download/v${VER}/|g" /tmp/homebrew-blazy/Formula/blazy.rb
+          git -C /tmp/homebrew-blazy commit -am "chore: bump blazy to v${VER}" && git -C /tmp/homebrew-blazy push || true

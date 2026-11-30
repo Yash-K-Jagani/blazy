@@ -13,7 +13,10 @@
 
 ## Commands
 - `blazy <provider> <install|uninstall|update|search|list|outdated|plan> ...` — Shorthand to target a specific manager directly (e.g. `blazy scoop install ripgrep`, `blazy uv search ruff`).
-- `blazy doctor [--check]` — Detect all 26 providers, versions, `PATH` shadowing, and project context (`--check` exits 1 on issues).
+- `blazy doctor [--check]` — Detect all 28 providers, versions, `PATH` shadowing, and project context (`--check` exits 1 on issues).
+- `blazy inspect <target>` — Show catalog mappings, `PATH` status, elevation risk, and best plan before installing.
+- `blazy env [--shell pwsh|bash|zsh]` — Emit shell `PATH` exports for local project toolchains.
+- `blazy ui` — Open an interactive terminal dashboard.
 - `blazy install <target>` (`add`, `i`) / `blazy uninstall <target>` (`remove`, `rm`)
 - `blazy update [target|*]` — Update one package or all eligible user-space providers together.
 - `blazy outdated [--in scoop,pip,...]` — Check available updates across providers.
