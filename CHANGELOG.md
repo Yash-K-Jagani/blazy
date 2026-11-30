@@ -2,6 +2,11 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.3.1] - 2026-11-30
+
+### Fixed
+- Removed duplicate `run_interactive_ui` definition in `src/commands.rs` and silenced unused warning in `src/catalog.rs`.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added

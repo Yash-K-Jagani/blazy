@@ -480,6 +480,7 @@ pub fn lookup(query: &str) -> Option<&'static CatalogEntry> {
     })
 }
 
+#[allow(dead_code)]
 pub fn candidates_from_catalog(
     entry: &CatalogEntry,
     available: &[ProviderId],
