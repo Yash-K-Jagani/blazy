@@ -63,7 +63,12 @@ async fn main() -> ExitCode {
             }
         }
         Commands::Search { query, r#in, limit, all } => {
-            let (mut candidates, mut warnings) = registry.search_all(&query, &r#in, &config).await;
+            let (raw_candidates, mut warnings) = registry.search_all(&query, &r#in, &config).await;
+            let mut candidates = if all {
+                raw_candidates
+            } else {
+                providers::filter_plausible_candidates(raw_candidates, &query)
+            };
             let total_found = candidates.len();
             if !all && candidates.len() > limit {
                 candidates.truncate(limit);

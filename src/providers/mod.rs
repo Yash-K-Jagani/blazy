@@ -112,6 +112,24 @@ pub fn score_match(id: &str, name: &str, query: &str, base: u32) -> (bool, u32) 
     (exact, base + bonus)
 }
 
+pub fn filter_plausible_candidates(
+    candidates: Vec<PackageCandidate>,
+    query: &str,
+) -> Vec<PackageCandidate> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return candidates;
+    }
+    candidates
+        .into_iter()
+        .filter(|c| {
+            c.exact_match
+                || c.id.to_ascii_lowercase().contains(&q)
+                || c.name.to_ascii_lowercase().contains(&q)
+        })
+        .collect()
+}
+
 pub struct ProviderRegistry {
     providers: Vec<Arc<dyn Provider>>,
 }
@@ -470,17 +488,7 @@ impl ProviderRegistry {
                 let (candidates, search_warnings) = self.search_all(&target.name, &[], config).await;
                 warnings.extend(search_warnings);
 
-                let q = target.name.to_ascii_lowercase();
-                let plausible: Vec<_> = candidates
-                    .into_iter()
-                    .filter(|c| {
-                        c.exact_match
-                            || c.id.to_ascii_lowercase().starts_with(&q)
-                            || c.name.to_ascii_lowercase().starts_with(&q)
-                            || c.id.to_ascii_lowercase().contains(&q)
-                            || c.name.to_ascii_lowercase().contains(&q)
-                    })
-                    .collect();
+                let plausible = filter_plausible_candidates(candidates, &target.name);
 
                 if let Some(best) = plausible.first() {
                     let resolved_target = PackageTarget {

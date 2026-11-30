@@ -125,7 +125,7 @@ blazy undo                            # Roll back last add/remove
 ## Why It's Fast
 - **Single-pass `PATH` index (`OnceLock`):** Scans `PATH` directories once per run instead of spawning `--version` subprocesses on every `plan`, `search`, or `install`.
 - **Zero-network catalog resolution:** `blazy install rg` or `blazy plan install python` resolves canonical aliases instantaneously before falling back to network search.
-- **Targeted `uninstall` / `update`:** Checks `PATH` ownership and catalog mappings first instead of running `list` across all 22 providers.
+- **Targeted `uninstall` / `update`:** Checks `PATH` ownership and catalog mappings first instead of running `list` across all 26 providers.
 
 ---
 

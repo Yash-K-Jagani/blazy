@@ -159,3 +159,56 @@ fn cli_plan_nonexistent_returns_package_not_found() {
     assert_eq!(json["ok"], false);
     assert_eq!(json["error"]["code"], "PACKAGE_NOT_FOUND");
 }
+
+#[test]
+fn docs_do_not_contain_stale_provider_count() {
+    for path in ["README.md", "llms.txt", "docs/commands.md"] {
+        let content = std::fs::read_to_string(path).expect("doc file should exist");
+        assert!(
+            !content.contains("22 providers")
+                && !content.contains("22 OS")
+                && !content.contains("22 Managers")
+                && !content.contains("22 managers"),
+            "stale provider count '22' found in {path}"
+        );
+    }
+}
+
+#[test]
+fn mcp_error_returns_structured_code() {
+    let mut child = Command::new(blazy_bin())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn blazy mcp");
+
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"plan_action","arguments":{"action":"add","target":"scoop:missing_pkg"}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"plan_action","arguments":{"action":"add"}}}"#
+        )
+        .unwrap();
+    }
+
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2);
+
+    let r2: Value = serde_json::from_str(lines[1]).unwrap();
+    assert_eq!(r2["result"]["isError"], true);
+    let text = r2["result"]["content"][0]["text"].as_str().unwrap();
+    let payload: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(payload["ok"], false);
+    assert_eq!(payload["error"]["code"], "INVALID_PARAMS");
+}

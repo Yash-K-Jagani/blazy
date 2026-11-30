@@ -2,6 +2,13 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.2.4] - 2026-11-30
+
+### Fixed
+- **MCP Structured Errors:** `mcp` tool errors now return JSON payloads (`ok: false`, `error: { code, message, remediation }`) instead of plain text strings.
+- **Tighter Search Filtering:** Unrestricted `blazy search` and MCP `search_packages` filter out low-confidence non-matching results unless `--all` is passed.
+- **Docs Consistency:** Fixed remaining `"22"` provider count references in `README.md` and `docs/commands.md`, and added a regression test in `tests/cli_integration.rs`.
+
 ## [0.2.3] - 2026-11-30
 
 ### Fixed

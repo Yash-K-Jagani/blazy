@@ -308,17 +308,18 @@ async fn call_tool(
         }
         "search_packages" => {
             let Some(query) = args.get("query").and_then(|v| v.as_str()) else {
-                return mcp_err("missing required parameter 'query'");
+                return mcp_err_code("INVALID_PARAMS", "missing required parameter 'query'", None);
             };
             let filter = match parse_provider_list(args.get("providers")) {
                 Ok(f) => f,
-                Err(e) => return mcp_err(&e),
+                Err(e) => return mcp_err_code("INVALID_PARAMS", &e, None),
             };
             let limit = args
                 .get("limit")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(20) as usize;
-            let (mut candidates, warnings) = registry.search_all(query, &filter, config).await;
+            let (candidates, warnings) = registry.search_all(query, &filter, config).await;
+            let mut candidates = crate::providers::filter_plausible_candidates(candidates, query);
             let total_found = candidates.len();
             if candidates.len() > limit {
                 candidates.truncate(limit);
@@ -473,8 +474,39 @@ fn mcp_ok(payload: Value) -> Value {
 }
 
 fn mcp_err(message: &str) -> Value {
+    let code = if message.contains("was not found") {
+        "PACKAGE_NOT_FOUND"
+    } else if message.contains("elevation") {
+        "ELEVATION_REQUIRED"
+    } else if message.contains("denied") {
+        "PROVIDER_DENIED"
+    } else if message.contains("missing required") || message.contains("invalid") {
+        "INVALID_PARAMS"
+    } else {
+        "TOOL_ERROR"
+    };
+    let remediation = if code == "ELEVATION_REQUIRED" {
+        Some("Pass allow_elevation=true or choose a user-space provider like scoop.".to_string())
+    } else if code == "PACKAGE_NOT_FOUND" {
+        Some("Check spelling or search with search_packages.".to_string())
+    } else {
+        None
+    };
+    mcp_err_code(code, message, remediation)
+}
+
+fn mcp_err_code(code: &str, message: &str, remediation: Option<String>) -> Value {
+    let payload = json!({
+        "ok": false,
+        "error": {
+            "code": code,
+            "message": message,
+            "remediation": remediation
+        }
+    });
+    let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| message.to_string());
     json!({
-        "content": [{ "type": "text", "text": message }],
+        "content": [{ "type": "text", "text": text }],
         "isError": true
     })
 }
