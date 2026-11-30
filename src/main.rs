@@ -611,7 +611,7 @@ fn suggest_remediation(err: &str) -> Option<String> {
 fn agent_skill_markdown() -> &'static str {
     r#"---
 name: blazy
-description: Use `blazy` as a unified, AI-safe meta-package manager across scoop, winget, choco, brew, apt, pacman, dnf, npm, pnpm, uv, pip, and cargo.
+description: Use `blazy` as a unified, AI-safe meta-package manager across scoop, winget, choco, brew, apt, pacman, dnf, npm, pnpm, yarn, bun, deno, uv, pip, cargo, go, dotnet, gem, composer, luarocks, and dart.
 ---
 
 # Using `blazy`

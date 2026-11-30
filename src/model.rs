@@ -16,16 +16,22 @@ pub enum ProviderId {
     Dnf,
     Npm,
     Pnpm,
+    Yarn,
     Bun,
+    Deno,
     Uv,
     Pip,
     Cargo,
     Go,
     Dotnet,
+    Gem,
+    Composer,
+    Luarocks,
+    Dart,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 15] = [
+    pub const ALL: [ProviderId; 21] = [
         ProviderId::Scoop,
         ProviderId::Winget,
         ProviderId::Choco,
@@ -35,12 +41,18 @@ impl ProviderId {
         ProviderId::Dnf,
         ProviderId::Pnpm,
         ProviderId::Npm,
+        ProviderId::Yarn,
         ProviderId::Bun,
+        ProviderId::Deno,
         ProviderId::Uv,
         ProviderId::Pip,
         ProviderId::Cargo,
         ProviderId::Go,
         ProviderId::Dotnet,
+        ProviderId::Gem,
+        ProviderId::Composer,
+        ProviderId::Luarocks,
+        ProviderId::Dart,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -54,12 +66,18 @@ impl ProviderId {
             ProviderId::Dnf => "dnf",
             ProviderId::Npm => "npm",
             ProviderId::Pnpm => "pnpm",
+            ProviderId::Yarn => "yarn",
             ProviderId::Bun => "bun",
+            ProviderId::Deno => "deno",
             ProviderId::Uv => "uv",
             ProviderId::Pip => "pip",
             ProviderId::Cargo => "cargo",
             ProviderId::Go => "go",
             ProviderId::Dotnet => "dotnet",
+            ProviderId::Gem => "gem",
+            ProviderId::Composer => "composer",
+            ProviderId::Luarocks => "luarocks",
+            ProviderId::Dart => "dart",
         }
     }
 
@@ -72,11 +90,17 @@ impl ProviderId {
             | ProviderId::Apt
             | ProviderId::Pacman
             | ProviderId::Dnf => ProviderCategory::System,
-            ProviderId::Npm | ProviderId::Pnpm | ProviderId::Bun => ProviderCategory::Node,
+            ProviderId::Npm | ProviderId::Pnpm | ProviderId::Yarn | ProviderId::Bun | ProviderId::Deno => {
+                ProviderCategory::Node
+            }
             ProviderId::Uv | ProviderId::Pip => ProviderCategory::Python,
             ProviderId::Cargo => ProviderCategory::Rust,
             ProviderId::Go => ProviderCategory::Go,
             ProviderId::Dotnet => ProviderCategory::Dotnet,
+            ProviderId::Gem => ProviderCategory::Ruby,
+            ProviderId::Composer => ProviderCategory::Php,
+            ProviderId::Luarocks => ProviderCategory::Lua,
+            ProviderId::Dart => ProviderCategory::Dart,
         }
     }
 }
@@ -101,12 +125,18 @@ impl FromStr for ProviderId {
             "dnf" => Ok(ProviderId::Dnf),
             "npm" => Ok(ProviderId::Npm),
             "pnpm" => Ok(ProviderId::Pnpm),
+            "yarn" => Ok(ProviderId::Yarn),
             "bun" => Ok(ProviderId::Bun),
+            "deno" => Ok(ProviderId::Deno),
             "uv" => Ok(ProviderId::Uv),
             "pip" | "pip3" => Ok(ProviderId::Pip),
             "cargo" => Ok(ProviderId::Cargo),
             "go" | "golang" => Ok(ProviderId::Go),
             "dotnet" => Ok(ProviderId::Dotnet),
+            "gem" | "rubygems" => Ok(ProviderId::Gem),
+            "composer" => Ok(ProviderId::Composer),
+            "luarocks" => Ok(ProviderId::Luarocks),
+            "dart" | "pub" => Ok(ProviderId::Dart),
             other => Err(format!("unknown provider '{other}'")),
         }
     }
@@ -121,6 +151,10 @@ pub enum ProviderCategory {
     Rust,
     Go,
     Dotnet,
+    Ruby,
+    Php,
+    Lua,
+    Dart,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

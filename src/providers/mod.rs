@@ -75,12 +75,18 @@ impl ProviderRegistry {
                 Arc::new(UnixProvider { kind: UnixKind::Dnf }),
                 Arc::new(NodeProvider { kind: NodeKind::Pnpm }),
                 Arc::new(NodeProvider { kind: NodeKind::Npm }),
+                Arc::new(LangProvider { kind: LangKind::Yarn }),
                 Arc::new(LangProvider { kind: LangKind::Bun }),
+                Arc::new(LangProvider { kind: LangKind::Deno }),
                 Arc::new(PythonProvider { kind: PythonKind::Uv }),
                 Arc::new(PythonProvider { kind: PythonKind::Pip }),
                 Arc::new(CargoProvider),
                 Arc::new(LangProvider { kind: LangKind::Go }),
                 Arc::new(LangProvider { kind: LangKind::Dotnet }),
+                Arc::new(LangProvider { kind: LangKind::Gem }),
+                Arc::new(LangProvider { kind: LangKind::Composer }),
+                Arc::new(LangProvider { kind: LangKind::Luarocks }),
+                Arc::new(LangProvider { kind: LangKind::Dart }),
             ],
         }
     }

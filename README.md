@@ -2,7 +2,7 @@
 
 A unified meta-package manager for **humans and AI** — built in Rust.
 
-`blazy` routes package operations across Windows (`scoop`, `winget`, `choco`), macOS/Linux (`brew`, `apt`, `pacman`, `dnf`), and universal dev toolchains (`npm`, `pnpm`, `uv`, `pip`, `cargo`) through one consistent CLI, deterministic dry-run plans, structured `--json` / `--ndjson` output, and a built-in MCP server (`blazy mcp`).
+`blazy` routes package operations across Windows (`scoop`, `winget`, `choco`), macOS/Linux (`brew`, `apt`, `pacman`, `dnf`), and universal language toolchains (`npm`, `pnpm`, `yarn`, `bun`, `deno`, `uv`, `pip`, `cargo`, `go`, `dotnet`, `gem`, `composer`, `luarocks`, `dart`) through one consistent CLI, deterministic dry-run plans, structured `--json` / `--ndjson` output, and a built-in MCP server (`blazy mcp`).
 
 ## Features
 
