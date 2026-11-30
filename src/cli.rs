@@ -164,6 +164,19 @@ pub enum Commands {
         out: Option<String>,
     },
 
+    /// Locate a command on PATH, show shadowed binaries, and identify owning package managers
+    Which {
+        /// Command or binary name (e.g. rg, node, python, cargo)
+        command: String,
+    },
+
+    /// Audit installed packages for cross-provider duplicates and conflicts
+    Audit {
+        /// Restrict audit to specific comma-separated providers
+        #[arg(long, value_delimiter = ',')]
+        r#in: Vec<ProviderId>,
+    },
+
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
 }

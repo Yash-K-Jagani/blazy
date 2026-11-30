@@ -7,6 +7,7 @@ pub mod scoop;
 pub mod unix;
 pub mod winget;
 
+use crate::catalog;
 use crate::config::BlazyConfig;
 use crate::model::{
     ActionKind, ActionResult, ExecutionPlan, InstalledPackage, PackageCandidate, PackageTarget,
@@ -14,7 +15,7 @@ use crate::model::{
 };
 use crate::providers::cargo_pm::CargoProvider;
 use crate::providers::choco::ChocoProvider;
-use crate::providers::exec::{run_command, run_command_streaming};
+use crate::providers::exec::{find_executable, run_command, run_command_streaming};
 use crate::providers::node::{NodeKind, NodeProvider};
 use crate::providers::python::{PythonKind, PythonProvider};
 use crate::providers::scoop::ScoopProvider;
@@ -112,7 +113,7 @@ impl ProviderRegistry {
         let mut set = JoinSet::new();
         let mut warnings = Vec::new();
 
-        for status in statuses {
+        for status in &statuses {
             if !status.available {
                 continue;
             }
@@ -133,6 +134,16 @@ impl ProviderRegistry {
         }
 
         let mut candidates = Vec::new();
+        let mut available_ids = Vec::new();
+        for status in &statuses {
+            if status.available && !config.is_denied(status.id) && (filter.is_empty() || filter.contains(&status.id)) {
+                available_ids.push(status.id);
+            }
+        }
+        if let Some(entry) = catalog::lookup(query) {
+            candidates.extend(catalog::candidates_from_catalog(entry, &available_ids));
+        }
+
         while let Some(res) = set.join_next().await {
             match res {
                 Ok((_, Ok(mut list))) => candidates.append(&mut list),
@@ -141,6 +152,7 @@ impl ProviderRegistry {
             }
         }
 
+        // Deduplicate (provider, id) keeping highest-scored entry
         candidates.sort_by(|a, b| {
             b.exact_match
                 .cmp(&a.exact_match)
@@ -149,6 +161,8 @@ impl ProviderRegistry {
                     priority_rank(a.provider, config).cmp(&priority_rank(b.provider, config))
                 })
         });
+        let mut seen = std::collections::HashSet::new();
+        candidates.retain(|c| seen.insert((c.provider, c.id.to_ascii_lowercase())));
 
         (candidates, warnings)
     }
@@ -162,7 +176,7 @@ impl ProviderRegistry {
         let mut set = JoinSet::new();
         let mut warnings = Vec::new();
 
-        for status in statuses {
+        for status in &statuses {
             if !status.available || config.is_denied(status.id) {
                 continue;
             }
@@ -228,6 +242,46 @@ impl ProviderRegistry {
         let mut warnings = Vec::new();
         match action {
             ActionKind::Add => {
+                // Fast-path: check curated cross-ecosystem catalog first (zero-network)
+                if let Some(entry) = catalog::lookup(&target.name) {
+                    let mut cat_matches: Vec<_> = entry
+                        .mappings
+                        .iter()
+                        .filter(|m| {
+                            !config.is_denied(m.provider)
+                                && statuses.iter().any(|s| s.id == m.provider && s.available)
+                        })
+                        .collect();
+                    cat_matches.sort_by_key(|m| priority_rank(m.provider, config));
+
+                    if let Some(best) = cat_matches.first() {
+                        let resolved_target = PackageTarget {
+                            explicit_provider: Some(best.provider),
+                            name: best.package_id.to_string(),
+                            version: target.version.clone(),
+                        };
+                        let provider = self
+                            .get(best.provider)
+                            .ok_or_else(|| "resolved provider missing".to_string())?;
+                        let mut plan = provider.plan(action, &resolved_target)?;
+                        let mut note = format!(
+                            "Catalog-resolved '{}' -> {}:{} (instant, zero-network)",
+                            target.name, best.provider, best.package_id
+                        );
+                        if cat_matches.len() > 1 {
+                            let alts: Vec<String> = cat_matches
+                                .iter()
+                                .skip(1)
+                                .take(3)
+                                .map(|m| format!("{}:{}", m.provider, m.package_id))
+                                .collect();
+                            note.push_str(&format!("; alternatives: {}", alts.join(", ")));
+                        }
+                        plan.notes.push(note);
+                        return Ok((plan, warnings));
+                    }
+                }
+
                 let (candidates, search_warnings) = self.search_all(&target.name, &[], config).await;
                 warnings.extend(search_warnings);
 
@@ -337,6 +391,11 @@ impl ProviderRegistry {
         }
 
         let output = run_command(&plan.command, &plan.args, config.action_timeout_secs).await?;
+        let verified_binary = if output.success() && plan.action == ActionKind::Add {
+            catalog::lookup(&plan.target).and_then(|e| find_executable(&[e.binary]))
+        } else {
+            None
+        };
         let result = ActionResult {
             plan,
             success: output.success(),
@@ -344,6 +403,7 @@ impl ProviderRegistry {
             stdout: output.stdout,
             stderr: output.stderr,
             duration_ms: output.duration_ms,
+            verified_binary,
         };
         let _ = crate::history::record_result(&result);
         Ok(result)
@@ -372,6 +432,11 @@ impl ProviderRegistry {
         let output =
             run_command_streaming(&plan.command, &plan.args, config.action_timeout_secs, on_line)
                 .await?;
+        let verified_binary = if output.success() && plan.action == ActionKind::Add {
+            catalog::lookup(&plan.target).and_then(|e| find_executable(&[e.binary]))
+        } else {
+            None
+        };
         let result = ActionResult {
             plan,
             success: output.success(),
@@ -379,6 +444,7 @@ impl ProviderRegistry {
             stdout: output.stdout,
             stderr: output.stderr,
             duration_ms: output.duration_ms,
+            verified_binary,
         };
         let _ = crate::history::record_result(&result);
         Ok(result)

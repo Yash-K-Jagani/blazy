@@ -228,6 +228,33 @@ fn tool_definitions() -> Value {
                 "required": ["action", "target"],
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "which_command",
+            "description": "Locate a command on PATH, detect shadowed binaries, and identify the likely owning package manager.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "Binary or command name (e.g. rg, node, uv)" }
+                },
+                "required": ["command"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "audit_duplicates",
+            "description": "Audit installed packages across all providers to find duplicate or conflicting installations.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "providers": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional list of provider IDs"
+                    }
+                },
+                "additionalProperties": false
+            }
         }
     ])
 }
@@ -306,6 +333,27 @@ async fn call_tool(
                 }
                 Err(e) => mcp_err(&e),
             }
+        }
+        "which_command" => {
+            let Some(command) = args.get("command").and_then(|v| v.as_str()) else {
+                return mcp_err("missing required parameter 'command'");
+            };
+            let report = crate::diagnostics::inspect_which(command);
+            mcp_ok(json!({ "report": report }))
+        }
+        "audit_duplicates" => {
+            let filter = match parse_provider_list(args.get("providers")) {
+                Ok(f) => f,
+                Err(e) => return mcp_err(&e),
+            };
+            let (installed, warnings) = registry.list_all(&filter, config).await;
+            let duplicates = crate::diagnostics::find_duplicates(&installed);
+            mcp_ok(json!({
+                "total_packages": installed.len(),
+                "duplicate_count": duplicates.len(),
+                "duplicates": duplicates,
+                "warnings": warnings
+            }))
         }
         other => mcp_err(&format!("unknown tool '{other}'")),
     }

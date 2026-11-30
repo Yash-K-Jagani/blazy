@@ -195,6 +195,8 @@ pub struct ActionResult {
     pub stdout: String,
     pub stderr: String,
     pub duration_ms: u128,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_binary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,5 +1,7 @@
+mod catalog;
 mod cli;
 mod config;
+mod diagnostics;
 mod history;
 mod manifest;
 mod mcp;
@@ -206,6 +208,57 @@ async fn main() -> ExitCode {
                 print_json_ok(serde_json::json!({ "skill": skill_md }), config_warnings);
             } else {
                 print!("{skill_md}");
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Which { command } => {
+            let report = diagnostics::inspect_which(&command);
+            if cli.json {
+                print_json_ok(report, config_warnings);
+            } else if report.matches.is_empty() {
+                println!("'{}' was not found on PATH.", report.command);
+            } else {
+                println!("PATH resolution for '{}':", report.command);
+                for m in &report.matches {
+                    let status = if m.active { "active  " } else { "shadowed" };
+                    let owner = m.likely_provider.as_deref().unwrap_or("unknown");
+                    println!("  [{status}] ({owner}) {}", m.path);
+                }
+                if report.has_shadowing {
+                    println!("\nwarning: multiple installations found on PATH; the first [active] binary wins.");
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Audit { r#in } => {
+            let (installed, mut warnings) = registry.list_all(&r#in, &config).await;
+            warnings.extend(config_warnings);
+            let duplicates = diagnostics::find_duplicates(&installed);
+            if cli.json {
+                print_json_ok(
+                    serde_json::json!({
+                        "total_packages": installed.len(),
+                        "duplicate_count": duplicates.len(),
+                        "duplicates": duplicates
+                    }),
+                    warnings,
+                );
+            } else if duplicates.is_empty() {
+                println!("Audit clean: scanned {} packages with 0 cross-provider duplicates.", installed.len());
+            } else {
+                println!(
+                    "Found {} cross-provider duplicate(s) across {} packages:\n",
+                    duplicates.len(),
+                    installed.len()
+                );
+                for d in &duplicates {
+                    let list: Vec<String> = d
+                        .owners
+                        .iter()
+                        .map(|o| format!("{}:{} ({})", o.provider, o.id, o.version.as_deref().unwrap_or("-")))
+                        .collect();
+                    println!("  - {} -> {}", d.canonical, list.join(", "));
+                }
             }
             ExitCode::SUCCESS
         }
