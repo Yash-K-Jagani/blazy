@@ -2,7 +2,7 @@ use crate::model::{
     ActionKind, ExecutionPlan, InstalledPackage, OutdatedPackage, PackageCandidate, PackageTarget,
     ProviderCapabilities, ProviderId, ProviderStatus,
 };
-use crate::providers::exec::{find_executable, first_non_empty_line, run_command};
+use crate::providers::exec::{find_executable, run_command};
 use crate::providers::{score_match, Provider};
 use async_trait::async_trait;
 
@@ -29,37 +29,6 @@ impl Provider for WingetProvider {
             supports_update_all: true,
             supports_json: false,
             may_require_elevation: true,
-        }
-    }
-
-    async fn detect(&self) -> ProviderStatus {
-        let exe = find_executable(&["winget"]);
-        let mut notes = Vec::new();
-        let version = if let Some(ref bin) = exe {
-            match run_command(bin, &["--version".to_string()], 10).await {
-                Ok(out) if out.success() => first_non_empty_line(&out.stdout),
-                Ok(out) => {
-                    notes.push(format!("winget --version exited with {:?}", out.exit_code));
-                    None
-                }
-                Err(err) => {
-                    notes.push(err);
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-        ProviderStatus {
-            id: self.id(),
-            display_name: self.display_name().to_string(),
-            category: self.id().category(),
-            available: exe.is_some(),
-            version,
-            executable: exe,
-            capabilities: self.capabilities(),
-            notes,
         }
     }
 
@@ -162,13 +131,20 @@ impl Provider for WingetProvider {
     }
 }
 
+fn is_winget_noise(trimmed: &str) -> bool {
+    trimmed.is_empty()
+        || matches!(trimmed, "-" | "\\" | "|" | "/")
+        || trimmed.contains("█")
+        || trimmed.contains("▒")
+}
+
 fn parse_winget_table(stdout: &str, query: &str) -> Vec<PackageCandidate> {
     let mut results = Vec::new();
     let mut past_sep = false;
 
-    for line in stdout.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
+    for raw_line in stdout.lines() {
+        let trimmed = raw_line.split('\r').last().unwrap_or(raw_line).trim();
+        if is_winget_noise(trimmed) {
             continue;
         }
         if trimmed.chars().all(|c| c == '-') && trimmed.len() >= 10 {

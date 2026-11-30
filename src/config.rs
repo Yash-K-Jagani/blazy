@@ -103,7 +103,7 @@ impl BlazyConfig {
     }
 
     fn candidate_paths() -> Vec<PathBuf> {
-        let mut paths = vec![PathBuf::from("blazy.toml")];
+        let mut paths = vec![PathBuf::from("blazy.config.toml"), PathBuf::from(".blazy.toml")];
         if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
             let home_path = PathBuf::from(home);
             paths.push(home_path.join(".config").join("blazy").join("config.toml"));

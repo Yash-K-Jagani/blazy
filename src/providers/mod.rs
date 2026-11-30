@@ -1,6 +1,7 @@
 pub mod cargo_pm;
 pub mod choco;
 pub mod exec;
+pub mod github;
 pub mod lang;
 pub mod node;
 pub mod python;
@@ -16,7 +17,10 @@ use crate::model::{
 };
 use crate::providers::cargo_pm::CargoProvider;
 use crate::providers::choco::ChocoProvider;
-use crate::providers::exec::{find_executable, run_command, run_command_streaming};
+use crate::providers::exec::{
+    find_executable, first_non_empty_line, run_command, run_command_streaming,
+};
+use crate::providers::github::GithubProvider;
 use crate::providers::lang::{LangKind, LangProvider};
 use crate::providers::node::{NodeKind, NodeProvider};
 use crate::providers::python::{PythonKind, PythonProvider};
@@ -33,6 +37,12 @@ pub trait Provider: Send + Sync {
     fn display_name(&self) -> &'static str;
     fn capabilities(&self) -> ProviderCapabilities;
     fn bin_candidates(&self) -> &'static [&'static str];
+    fn version_arg(&self) -> &'static str {
+        "--version"
+    }
+    fn parse_version(&self, stdout: &str) -> Option<String> {
+        first_non_empty_line(stdout)
+    }
     fn detect_fast(&self) -> ProviderStatus {
         let exe = find_executable(self.bin_candidates());
         ProviderStatus {
@@ -46,7 +56,37 @@ pub trait Provider: Send + Sync {
             notes: Vec::new(),
         }
     }
-    async fn detect(&self) -> ProviderStatus;
+    async fn detect(&self) -> ProviderStatus {
+        let exe = find_executable(self.bin_candidates());
+        let mut notes = Vec::new();
+        let version = if let Some(ref bin) = exe {
+            let arg = self.version_arg();
+            match run_command(bin, &[arg.to_string()], 10).await {
+                Ok(out) if out.success() => self.parse_version(&out.stdout),
+                Ok(out) => {
+                    notes.push(format!("{arg} exited with {:?}", out.exit_code));
+                    None
+                }
+                Err(err) => {
+                    notes.push(err);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        ProviderStatus {
+            id: self.id(),
+            display_name: self.display_name().to_string(),
+            category: self.id().category(),
+            available: exe.is_some(),
+            version,
+            executable: exe,
+            capabilities: self.capabilities(),
+            notes,
+        }
+    }
     async fn search(&self, query: &str, timeout_secs: u64) -> Result<Vec<PackageCandidate>, String>;
     async fn list(&self, timeout_secs: u64) -> Result<Vec<InstalledPackage>, String>;
     async fn outdated(&self, _timeout_secs: u64) -> Result<Vec<OutdatedPackage>, String> {
@@ -101,6 +141,7 @@ impl ProviderRegistry {
                 Arc::new(LangProvider { kind: LangKind::Composer }),
                 Arc::new(LangProvider { kind: LangKind::Luarocks }),
                 Arc::new(LangProvider { kind: LangKind::Dart }),
+                Arc::new(GithubProvider),
             ],
         }
     }
@@ -584,6 +625,7 @@ impl ProviderRegistry {
             verified_binary,
         };
         let _ = crate::history::record_result(&result);
+        crate::lockfile::maybe_update_local_lockfile(&result);
         Ok(result)
     }
 
@@ -625,6 +667,7 @@ impl ProviderRegistry {
             verified_binary,
         };
         let _ = crate::history::record_result(&result);
+        crate::lockfile::maybe_update_local_lockfile(&result);
         Ok(result)
     }
 }

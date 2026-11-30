@@ -35,47 +35,7 @@ pub struct DuplicateGroup {
 }
 
 pub fn find_all_on_path(name: &str) -> Vec<String> {
-    let Some(path_var) = std::env::var_os("PATH") else {
-        return Vec::new();
-    };
-    let pathext: Vec<String> = if cfg!(windows) {
-        std::env::var("PATHEXT")
-            .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD;.PS1".to_string())
-            .split(';')
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_ascii_lowercase())
-            .collect()
-    } else {
-        vec![String::new()]
-    };
-
-    let mut found = Vec::new();
-    let mut seen = HashSet::new();
-
-    for dir in std::env::split_paths(&path_var) {
-        if cfg!(windows) {
-            for ext in &pathext {
-                let candidate = dir.join(format!("{name}{ext}"));
-                if candidate.is_file() {
-                    let s = candidate.to_string_lossy().into_owned();
-                    let key = s.to_ascii_lowercase();
-                    if seen.insert(key) {
-                        found.push(s);
-                    }
-                }
-            }
-        }
-        let direct = dir.join(name);
-        if direct.is_file() {
-            let s = direct.to_string_lossy().into_owned();
-            let key = s.to_ascii_lowercase();
-            if seen.insert(key) {
-                found.push(s);
-            }
-        }
-    }
-
-    found
+    crate::providers::exec::find_all_executables(name)
 }
 
 pub fn infer_provider_from_path(path: &str) -> Option<&'static str> {

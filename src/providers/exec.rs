@@ -1,4 +1,6 @@
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
@@ -16,9 +18,13 @@ impl CommandOutput {
     }
 }
 
-/// Locate an executable on PATH, respecting PATHEXT on Windows.
-pub fn find_executable(names: &[&str]) -> Option<String> {
-    let path_var = std::env::var_os("PATH")?;
+static PATH_INDEX: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+
+fn build_path_index() -> HashMap<String, Vec<String>> {
+    let mut index: HashMap<String, Vec<String>> = HashMap::new();
+    let Some(path_var) = std::env::var_os("PATH") else {
+        return index;
+    };
     let pathext: Vec<String> = if cfg!(windows) {
         std::env::var("PATHEXT")
             .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD;.PS1".to_string())
@@ -27,30 +33,73 @@ pub fn find_executable(names: &[&str]) -> Option<String> {
             .map(|s| s.to_ascii_lowercase())
             .collect()
     } else {
-        vec![String::new()]
+        Vec::new()
     };
 
+    let mut seen_paths = HashSet::new();
     for dir in std::env::split_paths(&path_var) {
-        for name in names {
-            if cfg!(windows) {
-                for ext in &pathext {
-                    let candidate = dir.join(format!("{name}{ext}"));
-                    if is_executable_file(&candidate) {
-                        return Some(candidate.to_string_lossy().into_owned());
-                    }
-                }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut dir_files: Vec<(String, String)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
             }
-            let direct = dir.join(name);
-            if is_executable_file(&direct) {
-                return Some(direct.to_string_lossy().into_owned());
+            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let full = path.to_string_lossy().into_owned();
+            if seen_paths.insert(full.to_ascii_lowercase()) {
+                dir_files.push((fname.to_ascii_lowercase(), full));
+            }
+        }
+        if cfg!(windows) {
+            // Sort within each directory so PATHEXT order (.com/.exe/.bat/.cmd/.ps1) wins over extensionless shims
+            dir_files.sort_by_key(|(fname, _)| {
+                pathext
+                    .iter()
+                    .position(|ext| fname.ends_with(ext))
+                    .unwrap_or(usize::MAX)
+            });
+        }
+        for (fname, full) in dir_files {
+            let stem = if cfg!(windows) {
+                pathext
+                    .iter()
+                    .find_map(|ext| fname.strip_suffix(ext))
+                    .unwrap_or(&fname)
+                    .to_string()
+            } else {
+                fname.clone()
+            };
+            index.entry(stem).or_default().push(full.clone());
+            index.entry(fname).or_default().push(full);
+        }
+    }
+    index
+}
+
+/// Locate an executable on PATH using a single-pass cached PATH index.
+pub fn find_executable(names: &[&str]) -> Option<String> {
+    let index = PATH_INDEX.get_or_init(build_path_index);
+    for name in names {
+        let key = name.to_ascii_lowercase();
+        if let Some(paths) = index.get(&key) {
+            if let Some(first) = paths.first() {
+                return Some(first.clone());
             }
         }
     }
     None
 }
 
-fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
+/// Return all matching executables on PATH in precedence order.
+pub fn find_all_executables(name: &str) -> Vec<String> {
+    let index = PATH_INDEX.get_or_init(build_path_index);
+    let key = name.to_ascii_lowercase();
+    index.get(&key).cloned().unwrap_or_default()
 }
 
 pub fn build_command(program: &str, args: &[String]) -> Command {

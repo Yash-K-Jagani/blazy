@@ -1,9 +1,11 @@
 mod bootstrap;
 mod catalog;
 mod cli;
+mod commands;
 mod config;
 mod diagnostics;
 mod history;
+mod lockfile;
 mod manifest;
 mod mcp;
 mod model;
@@ -11,20 +13,24 @@ mod output;
 mod providers;
 mod runner;
 
-use crate::cli::{Cli, Commands, ConfigAction};
+use crate::cli::{CatalogAction, Cli, Commands};
+use crate::commands::{
+    agent_skill_markdown, confirm_prompt, emit_error, handle_config_command, print_doctor_summary,
+    run_mutating_action, run_sync, run_update_all, suggest_remediation,
+};
 use crate::config::BlazyConfig;
 use crate::manifest::Manifest;
-use crate::model::{ActionKind, ProviderId};
+use crate::model::ActionKind;
 use crate::output::{
-    print_doctor_human, print_json_err, print_json_ok, print_list_human, print_ndjson_event,
-    print_outdated_human, print_plan_human, print_result_human, print_search_human, stdin_is_tty,
+    print_doctor_human, print_json_ok, print_list_human, print_outdated_human, print_plan_human,
+    print_result_human, print_search_human, stdin_is_tty,
 };
 use crate::providers::ProviderRegistry;
 use clap::{CommandFactory, Parser};
-use std::io::{self, Write};
+use std::io;
 use std::process::ExitCode;
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     let (config, config_warnings) = BlazyConfig::load();
@@ -546,593 +552,84 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_update_all(
-    provider: Option<ProviderId>,
-    dry_run: bool,
-    json: bool,
-    ndjson: bool,
-    yes: bool,
-    allow_elevation: bool,
-    config: &BlazyConfig,
-    config_warnings: Vec<String>,
-    registry: &ProviderRegistry,
-) -> ExitCode {
-    let (plans, mut warnings) = match registry
-        .plan_update_all(provider, allow_elevation, config)
-        .await
-    {
-        Ok(v) => v,
-        Err(err) => {
-            emit_error(json, "UPDATE_ALL_FAILED", &err, suggest_remediation(&err));
-            return ExitCode::FAILURE;
-        }
-    };
-    warnings.extend(config_warnings);
-
-    if dry_run {
-        if ndjson {
-            for p in &plans {
-                print_ndjson_event("plan", p);
-            }
-        } else if json {
-            print_json_ok(plans, warnings);
-        } else {
-            println!("Update-all plan ({} providers):", plans.len());
-            for p in &plans {
-                println!("  - {} -> {}", p.provider.as_str(), p.command_line());
-            }
-            for w in &warnings {
-                eprintln!("warning: {w}");
-            }
-        }
-        return ExitCode::SUCCESS;
-    }
-
-    if !json && !ndjson && !yes && stdin_is_tty() {
-        println!("Update-all plan ({} providers):", plans.len());
-        for p in &plans {
-            println!("  - {} -> {}", p.provider.as_str(), p.command_line());
-        }
-        if !confirm_prompt("\nProceed with updating all? [y/N]: ") {
-            println!("Aborted.");
-            return ExitCode::SUCCESS;
-        }
-    }
-
-    let mut results = Vec::new();
-    let mut all_ok = true;
-    for plan in plans {
-        if ndjson {
-            print_ndjson_event("plan", &plan);
-        }
-        let exec = if ndjson {
-            registry
-                .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
-                    print_ndjson_event(stream, serde_json::json!({ "line": line }));
-                })
-                .await
-        } else if !json {
-            registry
-                .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
-                    if stream == "stderr" {
-                        eprintln!("{line}");
-                    } else {
-                        println!("{line}");
-                    }
-                })
-                .await
-        } else {
-            registry.execute_plan(plan, config, allow_elevation).await
-        };
-        match exec {
-            Ok(res) => {
-                if !res.success {
-                    all_ok = false;
-                }
-                if ndjson {
-                    print_ndjson_event("result", &res);
-                } else if !json {
-                    if res.success {
-                        println!(
-                            "[ok] {} {}:{} ({}ms)",
-                            res.plan.action, res.plan.provider, res.plan.target, res.duration_ms
-                        );
-                    } else {
-                        eprintln!(
-                            "[failed] {} {}:{} exited with {:?} ({}ms)",
-                            res.plan.action, res.plan.provider, res.plan.target, res.exit_code, res.duration_ms
-                        );
-                    }
-                }
-                results.push(res);
-            }
-            Err(err) => {
-                all_ok = false;
-                if ndjson {
-                    print_ndjson_event("error", serde_json::json!({ "message": err }));
-                } else if !json {
-                    eprintln!("error: {err}");
-                }
-            }
-        }
-    }
-
-    if json {
-        print_json_ok(serde_json::json!({ "ok": all_ok, "results": results }), warnings);
-    }
-    if all_ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_mutating_action(
-    action: ActionKind,
-    target: &str,
-    provider: Option<ProviderId>,
-    dry_run: bool,
-    json: bool,
-    ndjson: bool,
-    yes: bool,
-    allow_elevation: bool,
-    config: &BlazyConfig,
-    config_warnings: Vec<String>,
-    registry: &ProviderRegistry,
-) -> ExitCode {
-    let mut chosen_target = target.to_string();
-    let mut chosen_provider = provider;
-
-    if action == ActionKind::Add
-        && chosen_provider.is_none()
-        && !target.contains(':')
-        && !dry_run
-        && !json
-        && !ndjson
-        && !yes
-        && stdin_is_tty()
-        && catalog::lookup(target).is_none()
-    {
-        let (candidates, _) = registry.search_all(target, &[], config).await;
-        if candidates.len() > 1 && !candidates[0].exact_match {
-            let top: Vec<_> = candidates.into_iter().take(5).collect();
-            println!("Multiple matches found for '{target}':");
-            for (idx, c) in top.iter().enumerate() {
-                let ver = c.version.as_deref().unwrap_or("-");
-                println!("  [{}] {}:{} ({})", idx + 1, c.provider, c.id, ver);
-            }
-            println!("  [0] Cancel");
-            if let Some(pick) = prompt_choice("Select package [1]: ", top.len()) {
-                if pick == 0 {
-                    println!("Aborted.");
-                    return ExitCode::SUCCESS;
-                }
-                let selected = &top[pick - 1];
-                chosen_provider = Some(selected.provider);
-                chosen_target = selected.id.clone();
-            }
-        }
-    }
-
-    let (plan, mut warnings) = match registry
-        .resolve_and_plan(action, &chosen_target, chosen_provider, config)
-        .await
-    {
-        Ok(res) => res,
-        Err(err) => {
-            if ndjson {
-                print_ndjson_event("error", serde_json::json!({ "code": "RESOLUTION_FAILED", "message": err }));
-            } else {
-                emit_error(json, "RESOLUTION_FAILED", &err, suggest_remediation(&err));
-            }
-            return ExitCode::FAILURE;
-        }
-    };
-    warnings.extend(config_warnings);
-
-    if dry_run {
-        if ndjson {
-            print_ndjson_event("plan", &plan);
-        } else if json {
-            print_json_ok(plan, warnings);
-        } else {
-            print_plan_human(&plan, &warnings);
-        }
-        return ExitCode::SUCCESS;
-    }
-
-    if ndjson {
-        print_ndjson_event("plan", &plan);
-    } else if !json && !yes && stdin_is_tty() {
-        print_plan_human(&plan, &warnings);
-        if !confirm_prompt("\nProceed? [y/N]: ") {
-            println!("Aborted.");
-            return ExitCode::SUCCESS;
-        }
-    }
-
-    let exec_res = if ndjson {
-        registry
-            .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
-                print_ndjson_event(stream, serde_json::json!({ "line": line }));
-            })
-            .await
-    } else if !json {
-        registry
-            .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
-                if stream == "stderr" {
-                    eprintln!("{line}");
-                } else {
-                    println!("{line}");
-                }
-            })
-            .await
-    } else {
-        registry.execute_plan(plan, config, allow_elevation).await
-    };
-
-    match exec_res {
-        Ok(result) => {
-            let ok = result.success;
-            if ndjson {
-                print_ndjson_event("result", &result);
-            } else if json {
-                if ok {
-                    print_json_ok(result, warnings);
-                } else {
-                    let msg = format!(
-                        "{} {}:{} exited with {:?}",
-                        result.plan.action, result.plan.provider, result.plan.target, result.exit_code
-                    );
-                    print_json_err(
-                        "EXECUTION_FAILED",
-                        &msg,
-                        Some(format!("stderr: {}", result.stderr.trim())),
-                    );
-                }
-            } else if ok {
-                println!(
-                    "\n[ok] {} {}:{} completed in {}ms",
-                    result.plan.action, result.plan.provider, result.plan.target, result.duration_ms
-                );
-            } else {
-                eprintln!(
-                    "\n[failed] {} {}:{} exited with {:?} ({}ms)",
-                    result.plan.action, result.plan.provider, result.plan.target, result.exit_code, result.duration_ms
-                );
-            }
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
-        }
-        Err(err) => {
-            if ndjson {
-                print_ndjson_event("error", serde_json::json!({ "code": "POLICY_OR_EXEC_ERROR", "message": err }));
-            } else {
-                emit_error(json, "POLICY_OR_EXEC_ERROR", &err, suggest_remediation(&err));
-            }
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn confirm_prompt(prompt: &str) -> bool {
-    print!("{prompt}");
-    let _ = io::stdout().flush();
-    let mut input = String::new();
-    if io::stdin().read_line(&mut input).is_err() {
-        return false;
-    }
-    matches!(input.trim().to_ascii_lowercase().as_str(), "y" | "yes")
-}
-
-fn prompt_choice(prompt: &str, max: usize) -> Option<usize> {
-    print!("{prompt}");
-    let _ = io::stdout().flush();
-    let mut input = String::new();
-    if io::stdin().read_line(&mut input).is_err() {
-        return None;
-    }
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Some(1);
-    }
-    trimmed.parse::<usize>().ok().filter(|&n| n <= max)
-}
-
-fn print_doctor_summary() {
-    let ((_, _), source) = BlazyConfig::load_with_source();
-    println!();
-    match source {
-        Some(p) => println!("Config:  {}", p.display()),
-        None => println!("Config:  built-in defaults (run `blazy config init` to customize)"),
-    }
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let ctx = runner::detect_project_context(&cwd);
-    if !ctx.markers.is_empty() {
-        println!("Project: {}", ctx.markers.join(", "));
-    }
-    let mut shadowed_cmds = Vec::new();
-    for cmd in ["cargo", "python", "node", "git", "uv"] {
-        let rep = diagnostics::inspect_which(cmd);
-        if rep.has_shadowing {
-            shadowed_cmds.push(cmd);
-        }
-    }
-    if !shadowed_cmds.is_empty() {
-        println!(
-            "Shadowing detected on PATH for: {} (run `blazy which <cmd>` for details)",
-            shadowed_cmds.join(", ")
-        );
-    }
-}
-
-fn emit_error(json: bool, code: &str, message: &str, remediation: Option<String>) {
-    if json {
-        print_json_err(code, message, remediation);
-    } else {
-        eprintln!("error [{code}]: {message}");
-        if let Some(rem) = remediation {
-            eprintln!("hint: {rem}");
-        }
-    }
-}
-
-fn suggest_remediation(err: &str) -> Option<String> {
-    if err.contains("elevation") {
-        Some("Re-run with `--allow-elevation` or use a user-space provider like `scoop`.".to_string())
-    } else if err.contains("not installed") || err.contains("not found") {
-        Some("Run `blazy doctor` to see which package managers are available.".to_string())
-    } else {
-        None
-    }
-}
-
-fn handle_config_command(action: ConfigAction, json: bool) -> ExitCode {
-    match action {
-        ConfigAction::Show => {
-            let ((cfg, warnings), source) = BlazyConfig::load_with_source();
-            let global_path = BlazyConfig::global_config_path();
-            if json {
-                print_json_ok(
-                    serde_json::json!({
-                        "active_file": source.map(|p| p.display().to_string()),
-                        "global_config_path": global_path.display().to_string(),
-                        "config": cfg
-                    }),
-                    warnings,
-                );
-            } else {
-                println!(
-                    "Active config: {}",
-                    source
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "built-in defaults".to_string())
-                );
-                println!("Global path:   {}", global_path.display());
-                let order: Vec<&str> = cfg.provider_priority.iter().map(|p| p.as_str()).collect();
-                println!("Priority:      {}", order.join(" > "));
-                if !cfg.denied_providers.is_empty() {
-                    let denied: Vec<&str> = cfg.denied_providers.iter().map(|p| p.as_str()).collect();
-                    println!("Denied:        {}", denied.join(", "));
-                }
-                println!("Elevation:     {}", cfg.allow_elevation);
-            }
-            ExitCode::SUCCESS
-        }
-        ConfigAction::Init { force } => {
-            let path = BlazyConfig::global_config_path();
-            if path.exists() && !force {
-                emit_error(
-                    json,
-                    "CONFIG_EXISTS",
-                    &format!("config already exists at {} (pass --force to overwrite)", path.display()),
-                    None,
-                );
-                return ExitCode::FAILURE;
-            }
-            let cfg = BlazyConfig::default();
-            match cfg.save_to(&path) {
-                Ok(()) => {
-                    if json {
-                        print_json_ok(serde_json::json!({ "file": path.display().to_string() }), Vec::new());
-                    } else {
-                        println!("Created preferences file at {}", path.display());
-                    }
-                    ExitCode::SUCCESS
-                }
-                Err(err) => {
-                    emit_error(json, "CONFIG_WRITE_FAILED", &err, None);
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        ConfigAction::Prefer { providers } => {
-            let path = BlazyConfig::global_config_path();
-            let ((mut cfg, warnings), _) = BlazyConfig::load_with_source();
-            let mut new_order = Vec::new();
-            for p in providers {
-                if !new_order.contains(&p) {
-                    new_order.push(p);
-                }
-            }
-            for p in cfg.provider_priority {
-                if !new_order.contains(&p) {
-                    new_order.push(p);
-                }
-            }
-            cfg.provider_priority = new_order;
-            match cfg.save_to(&path) {
-                Ok(()) => {
-                    if json {
-                        print_json_ok(
+        Commands::Catalog { action } => match action {
+            CatalogAction::List => {
+                if cli.json {
+                    let entries: Vec<_> = catalog::CATALOG
+                        .iter()
+                        .map(|e| {
                             serde_json::json!({
-                                "file": path.display().to_string(),
-                                "provider_priority": cfg.provider_priority
-                            }),
-                            warnings,
-                        );
-                    } else {
-                        let order: Vec<&str> = cfg.provider_priority.iter().map(|p| p.as_str()).collect();
-                        println!("Saved preferred order to {}:\n  {}", path.display(), order.join(" > "));
+                                "canonical": e.canonical,
+                                "aliases": e.aliases,
+                                "binary": e.binary,
+                                "summary": e.summary,
+                                "providers": e.mappings.iter().map(|m| serde_json::json!({
+                                    "provider": m.provider,
+                                    "package_id": m.package_id
+                                })).collect::<Vec<_>>()
+                            })
+                        })
+                        .collect();
+                    print_json_ok(entries, config_warnings);
+                } else {
+                    println!("{:<14} {:<14} {}", "CANONICAL", "ALIASES", "SUMMARY");
+                    println!("{}", "-".repeat(72));
+                    for e in catalog::CATALOG {
+                        let aliases = if e.aliases.is_empty() {
+                            "-".to_string()
+                        } else {
+                            e.aliases.join(", ")
+                        };
+                        println!("{:<14} {:<14} {}", e.canonical, aliases, e.summary);
                     }
-                    ExitCode::SUCCESS
                 }
-                Err(err) => {
-                    emit_error(json, "CONFIG_WRITE_FAILED", &err, None);
-                    ExitCode::FAILURE
+                ExitCode::SUCCESS
+            }
+            CatalogAction::Update { url } => {
+                let dest = config::BlazyConfig::global_config_path()
+                    .parent()
+                    .unwrap_or_else(|| std::path::Path::new("."))
+                    .join("catalog.json");
+                if let Some(parent) = dest.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let (cmd, args) = if cfg!(windows) {
+                    (
+                        "powershell.exe",
+                        vec![
+                            "-NoProfile".into(),
+                            "-Command".into(),
+                            format!("Invoke-WebRequest '{}' -OutFile '{}'", url, dest.display()),
+                        ],
+                    )
+                } else {
+                    (
+                        "curl",
+                        vec!["-fsSL".into(), url.clone(), "-o".into(), dest.display().to_string()],
+                    )
+                };
+                match providers::exec::run_command(cmd, &args, config.query_timeout_secs).await {
+                    Ok(out) if out.success() => {
+                        if cli.json {
+                            print_json_ok(
+                                serde_json::json!({ "file": dest.display().to_string(), "url": url }),
+                                config_warnings,
+                            );
+                        } else {
+                            println!("Updated catalog at {}", dest.display());
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Ok(out) => {
+                        emit_error(cli.json, "CATALOG_UPDATE_FAILED", out.stderr.trim(), None);
+                        ExitCode::FAILURE
+                    }
+                    Err(err) => {
+                        emit_error(cli.json, "CATALOG_UPDATE_FAILED", &err, None);
+                        ExitCode::FAILURE
+                    }
                 }
             }
-        }
-    }
-}
-
-fn agent_skill_markdown() -> &'static str {
-    r#"---
-name: blazy
-description: Use `blazy` as a unified, AI-safe meta-package manager across scoop, winget, choco, brew, apt, pacman, dnf, npm, pnpm, yarn, bun, deno, uv, pip, cargo, go, dotnet, gem, composer, luarocks, and dart.
----
-
-# Using `blazy`
-
-1. **Discover available managers first:**
-   ```bash
-   blazy --json doctor
-   ```
-2. **Search before installing:**
-   ```bash
-   blazy --json search <query>
-   ```
-3. **Plan before mutating (zero side effects):**
-   ```bash
-   blazy --json plan add <provider:package>
-   ```
-4. **Apply non-interactively (or stream progress with `--ndjson`):**
-   ```bash
-   blazy --json --yes add <provider:package>
-   blazy --ndjson --yes add <provider:package>
-   ```
-5. **Manifests & Rollback:**
-   - Sync a `blazy.toml` manifest: `blazy --json sync --dry-run` then `blazy --json --yes sync`
-   - Audit log & undo: `blazy --json history` / `blazy --json --yes undo`
-6. **MCP Server Mode:**
-   Start `blazy mcp` over stdio to expose `detect_providers`, `search_packages`, `list_installed`, `plan_action`, and `apply_plan`.
-"#
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn run_sync(
-    file: &str,
-    dry_run: bool,
-    json: bool,
-    yes: bool,
-    allow_elevation: bool,
-    config: &BlazyConfig,
-    config_warnings: Vec<String>,
-    registry: &ProviderRegistry,
-) -> ExitCode {
-    let manifest = match Manifest::load(std::path::Path::new(file)) {
-        Ok(m) => m,
-        Err(err) => {
-            emit_error(json, "MANIFEST_LOAD_FAILED", &err, Some("Run `blazy init` to create a starter blazy.toml.".to_string()));
-            return ExitCode::FAILURE;
-        }
-    };
-
-    let (installed, mut warnings) = registry.list_all(&[], config).await;
-    warnings.extend(config_warnings);
-
-    let entries = match manifest.diff_against_installed(&installed) {
-        Ok(e) => e,
-        Err(err) => {
-            emit_error(json, "MANIFEST_INVALID", &err, None);
-            return ExitCode::FAILURE;
-        }
-    };
-
-    let missing: Vec<_> = entries.iter().filter(|e| !e.already_installed).cloned().collect();
-    if missing.is_empty() {
-        if json {
-            print_json_ok(serde_json::json!({ "in_sync": true, "plans": [] }), warnings);
-        } else {
-            println!("All {} declared packages are already installed.", entries.len());
-        }
-        return ExitCode::SUCCESS;
-    }
-
-    let mut plans = Vec::new();
-    for entry in &missing {
-        match registry
-            .resolve_and_plan(ActionKind::Add, &entry.target, entry.provider, config)
-            .await
-        {
-            Ok((plan, mut w)) => {
-                warnings.append(&mut w);
-                plans.push(plan);
-            }
-            Err(err) => {
-                emit_error(json, "SYNC_PLAN_FAILED", &err, suggest_remediation(&err));
-                return ExitCode::FAILURE;
-            }
-        }
-    }
-
-    if dry_run {
-        if json {
-            print_json_ok(serde_json::json!({ "in_sync": false, "plans": plans }), warnings);
-        } else {
-            println!("Sync plan ({} packages to install):", plans.len());
-            for plan in &plans {
-                println!("  - {}:{} -> {}", plan.provider, plan.target, plan.command_line());
-            }
-        }
-        return ExitCode::SUCCESS;
-    }
-
-    if !json && !yes && stdin_is_tty() {
-        println!("Sync plan ({} packages to install):", plans.len());
-        for plan in &plans {
-            println!("  - {}:{} -> {}", plan.provider, plan.target, plan.command_line());
-        }
-        if !confirm_prompt("\nProceed with sync? [y/N]: ") {
-            println!("Aborted.");
-            return ExitCode::SUCCESS;
-        }
-    }
-
-    let mut results = Vec::new();
-    let mut all_ok = true;
-    for plan in plans {
-        match registry.execute_plan(plan, config, allow_elevation).await {
-            Ok(res) => {
-                if !res.success {
-                    all_ok = false;
-                }
-                if !json {
-                    print_result_human(&res);
-                }
-                results.push(res);
-            }
-            Err(err) => {
-                emit_error(json, "SYNC_EXEC_FAILED", &err, suggest_remediation(&err));
-                return ExitCode::FAILURE;
-            }
-        }
-    }
-
-    if json {
-        print_json_ok(serde_json::json!({ "in_sync": all_ok, "results": results }), warnings);
-    }
-    if all_ok {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+        },
     }
 }

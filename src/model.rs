@@ -28,10 +28,11 @@ pub enum ProviderId {
     Composer,
     Luarocks,
     Dart,
+    Github,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 21] = [
+    pub const ALL: [ProviderId; 22] = [
         ProviderId::Scoop,
         ProviderId::Winget,
         ProviderId::Choco,
@@ -53,6 +54,7 @@ impl ProviderId {
         ProviderId::Composer,
         ProviderId::Luarocks,
         ProviderId::Dart,
+        ProviderId::Github,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -78,6 +80,7 @@ impl ProviderId {
             ProviderId::Composer => "composer",
             ProviderId::Luarocks => "luarocks",
             ProviderId::Dart => "dart",
+            ProviderId::Github => "github",
         }
     }
 
@@ -89,7 +92,8 @@ impl ProviderId {
             | ProviderId::Brew
             | ProviderId::Apt
             | ProviderId::Pacman
-            | ProviderId::Dnf => ProviderCategory::System,
+            | ProviderId::Dnf
+            | ProviderId::Github => ProviderCategory::System,
             ProviderId::Npm | ProviderId::Pnpm | ProviderId::Yarn | ProviderId::Bun | ProviderId::Deno => {
                 ProviderCategory::Node
             }
@@ -137,6 +141,7 @@ impl FromStr for ProviderId {
             "composer" => Ok(ProviderId::Composer),
             "luarocks" => Ok(ProviderId::Luarocks),
             "dart" | "pub" => Ok(ProviderId::Dart),
+            "github" | "gh-release" => Ok(ProviderId::Github),
             other => Err(format!("unknown provider '{other}'")),
         }
     }

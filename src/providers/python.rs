@@ -2,7 +2,7 @@ use crate::model::{
     ActionKind, ExecutionPlan, InstalledPackage, OutdatedPackage, PackageCandidate, PackageTarget,
     ProviderCapabilities, ProviderId, ProviderStatus,
 };
-use crate::providers::exec::{find_executable, first_non_empty_line, run_command};
+use crate::providers::exec::{find_executable, run_command};
 use crate::providers::Provider;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -59,37 +59,6 @@ impl Provider for PythonProvider {
             supports_update_all: matches!(self.kind, PythonKind::Uv),
             supports_json: matches!(self.kind, PythonKind::Pip),
             may_require_elevation: false,
-        }
-    }
-
-    async fn detect(&self) -> ProviderStatus {
-        let exe = find_executable(self.kind.bin_candidates());
-        let mut notes = Vec::new();
-        let version = if let Some(ref bin) = exe {
-            match run_command(bin, &["--version".to_string()], 10).await {
-                Ok(out) if out.success() => first_non_empty_line(&out.stdout),
-                Ok(out) => {
-                    notes.push(format!("--version exited with {:?}", out.exit_code));
-                    None
-                }
-                Err(err) => {
-                    notes.push(err);
-                    None
-                }
-            }
-        } else {
-            None
-        };
-
-        ProviderStatus {
-            id: self.id(),
-            display_name: self.display_name().to_string(),
-            category: self.id().category(),
-            available: exe.is_some(),
-            version,
-            executable: exe,
-            capabilities: self.capabilities(),
-            notes,
         }
     }
 

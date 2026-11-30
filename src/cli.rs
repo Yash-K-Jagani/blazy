@@ -231,6 +231,12 @@ pub enum Commands {
         dry_run: bool,
     },
 
+    /// Inspect or update the built-in cross-ecosystem package catalog
+    Catalog {
+        #[command(subcommand)]
+        action: CatalogAction,
+    },
+
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
 }
@@ -259,6 +265,21 @@ pub enum ConfigAction {
         /// Ordered list of preferred providers (highest priority first)
         #[arg(required = true)]
         providers: Vec<ProviderId>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CatalogAction {
+    /// List all canonical tools and aliases known by the catalog
+    List,
+    /// Download/sync community catalog overrides into ~/.config/blazy/catalog.json
+    Update {
+        /// Custom URL to fetch catalog JSON from
+        #[arg(
+            long,
+            default_value = "https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/catalog.json"
+        )]
+        url: String,
     },
 }
 
