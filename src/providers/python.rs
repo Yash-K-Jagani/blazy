@@ -1,6 +1,6 @@
 use crate::model::{
     ActionKind, ExecutionPlan, InstalledPackage, OutdatedPackage, PackageCandidate, PackageTarget,
-    ProviderCapabilities, ProviderId, ProviderStatus,
+    ProviderCapabilities, ProviderId,
 };
 use crate::providers::exec::{find_executable, run_command};
 use crate::providers::Provider;
