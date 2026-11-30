@@ -61,6 +61,15 @@ impl Provider for UnixProvider {
         self.kind.display_name()
     }
 
+    fn bin_candidates(&self) -> &'static [&'static str] {
+        match self.kind {
+            UnixKind::Brew => &["brew"],
+            UnixKind::Apt => &["apt-get"],
+            UnixKind::Pacman => &["pacman"],
+            UnixKind::Dnf => &["dnf"],
+        }
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supports_search: true,

@@ -20,7 +20,7 @@ use crate::output::{
     print_outdated_human, print_plan_human, print_result_human, print_search_human, stdin_is_tty,
 };
 use crate::providers::ProviderRegistry;
-use clap::Parser;
+use clap::{CommandFactory, Parser};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -90,7 +90,7 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Commands::Export { file, r#in, force } => {
+        Commands::Export { file, r#in, force, pin } => {
             let path = std::path::Path::new(&file);
             if path.exists() && !force {
                 let msg = format!("manifest '{}' already exists (pass --force to overwrite)", path.display());
@@ -99,7 +99,7 @@ async fn main() -> ExitCode {
             }
             let (installed, mut warnings) = registry.list_all(&r#in, &config).await;
             warnings.extend(config_warnings);
-            let manifest = Manifest::from_installed(&installed);
+            let manifest = Manifest::from_installed_with_pin(&installed, pin);
             match manifest.save(path) {
                 Ok(()) => {
                     if cli.json {
@@ -232,7 +232,7 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Audit { r#in } => {
+        Commands::Audit { r#in, fix } => {
             let (installed, mut warnings) = registry.list_all(&r#in, &config).await;
             warnings.extend(config_warnings);
             let duplicates = diagnostics::find_duplicates(&installed);
@@ -261,7 +261,55 @@ async fn main() -> ExitCode {
                         .collect();
                     println!("  - {} -> {}", d.canonical, list.join(", "));
                 }
+                if fix {
+                    println!();
+                    for d in &duplicates {
+                        let mut sorted = d.owners.clone();
+                        sorted.sort_by_key(|o| {
+                            config
+                                .provider_priority
+                                .iter()
+                                .position(|p| *p == o.provider)
+                                .unwrap_or(usize::MAX)
+                        });
+                        if let Some(keep) = sorted.first() {
+                            println!("Keeping {}:{} (highest priority):", keep.provider, keep.id);
+                            for extra in sorted.iter().skip(1) {
+                                let should_remove = cli.yes
+                                    || (stdin_is_tty()
+                                        && confirm_prompt(&format!(
+                                            "  Uninstall duplicate {}:{}? [y/N]: ",
+                                            extra.provider, extra.id
+                                        )));
+                                if should_remove {
+                                    if let Ok((plan, _)) = registry
+                                        .resolve_and_plan(
+                                            ActionKind::Remove,
+                                            &extra.id,
+                                            Some(extra.provider),
+                                            &config,
+                                        )
+                                        .await
+                                    {
+                                        match registry
+                                            .execute_plan(plan, &config, cli.allow_elevation)
+                                            .await
+                                        {
+                                            Ok(res) => print_result_human(&res),
+                                            Err(err) => eprintln!("  error: {err}"),
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
+            ExitCode::SUCCESS
+        }
+        Commands::Completions { shell } => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "blazy", &mut io::stdout());
             ExitCode::SUCCESS
         }
         Commands::Config { action } => handle_config_command(action, cli.json),
@@ -566,6 +614,16 @@ async fn run_update_all(
                     print_ndjson_event(stream, serde_json::json!({ "line": line }));
                 })
                 .await
+        } else if !json {
+            registry
+                .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
+                    if stream == "stderr" {
+                        eprintln!("{line}");
+                    } else {
+                        println!("{line}");
+                    }
+                })
+                .await
         } else {
             registry.execute_plan(plan, config, allow_elevation).await
         };
@@ -577,7 +635,17 @@ async fn run_update_all(
                 if ndjson {
                     print_ndjson_event("result", &res);
                 } else if !json {
-                    print_result_human(&res);
+                    if res.success {
+                        println!(
+                            "[ok] {} {}:{} ({}ms)",
+                            res.plan.action, res.plan.provider, res.plan.target, res.duration_ms
+                        );
+                    } else {
+                        eprintln!(
+                            "[failed] {} {}:{} exited with {:?} ({}ms)",
+                            res.plan.action, res.plan.provider, res.plan.target, res.exit_code, res.duration_ms
+                        );
+                    }
                 }
                 results.push(res);
             }
@@ -659,6 +727,16 @@ async fn run_mutating_action(
                 print_ndjson_event(stream, serde_json::json!({ "line": line }));
             })
             .await
+    } else if !json {
+        registry
+            .execute_plan_streaming(plan, config, allow_elevation, |stream, line| {
+                if stream == "stderr" {
+                    eprintln!("{line}");
+                } else {
+                    println!("{line}");
+                }
+            })
+            .await
     } else {
         registry.execute_plan(plan, config, allow_elevation).await
     };
@@ -682,8 +760,16 @@ async fn run_mutating_action(
                         Some(format!("stderr: {}", result.stderr.trim())),
                     );
                 }
+            } else if ok {
+                println!(
+                    "\n[ok] {} {}:{} completed in {}ms",
+                    result.plan.action, result.plan.provider, result.plan.target, result.duration_ms
+                );
             } else {
-                print_result_human(&result);
+                eprintln!(
+                    "\n[failed] {} {}:{} exited with {:?} ({}ms)",
+                    result.plan.action, result.plan.provider, result.plan.target, result.exit_code, result.duration_ms
+                );
             }
             if ok {
                 ExitCode::SUCCESS

@@ -18,6 +18,10 @@ impl Provider for WingetProvider {
         "Windows Package Manager (winget)"
     }
 
+    fn bin_candidates(&self) -> &'static [&'static str] {
+        &["winget"]
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supports_search: true,
@@ -280,4 +284,34 @@ fn split_multi_space(line: &str) -> Vec<&str> {
         }
     }
     parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_winget_search_and_outdated() {
+        let search_out = "\
+Name       Id                        Version   Source
+-----------------------------------------------------
+ripgrep    BurntSushi.ripgrep.MSVC   14.1.1    winget
+";
+        let items = parse_winget_table(search_out, "ripgrep");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "BurntSushi.ripgrep.MSVC");
+        assert_eq!(items[0].version.as_deref(), Some("14.1.1"));
+
+        let up_out = "\
+Name     Id            Version  Available  Source
+-------------------------------------------------
+Git      Git.Git       2.46.0   2.47.1     winget
+1 upgrades available.
+";
+        let outdated = parse_winget_outdated(up_out);
+        assert_eq!(outdated.len(), 1);
+        assert_eq!(outdated[0].id, "Git.Git");
+        assert_eq!(outdated[0].current_version.as_deref(), Some("2.46.0"));
+        assert_eq!(outdated[0].latest_version.as_deref(), Some("2.47.1"));
+    }
 }

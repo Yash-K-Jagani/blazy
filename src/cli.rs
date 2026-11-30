@@ -139,6 +139,10 @@ pub enum Commands {
         /// Overwrite an existing manifest file
         #[arg(long)]
         force: bool,
+
+        /// Pin exact installed versions (e.g. `ripgrep@14.1.1`)
+        #[arg(long)]
+        pin: bool,
     },
 
     /// Sync missing packages declared in blazy.toml
@@ -184,6 +188,17 @@ pub enum Commands {
         /// Restrict audit to specific comma-separated providers
         #[arg(long, value_delimiter = ',')]
         r#in: Vec<ProviderId>,
+
+        /// Interactively remove duplicate installations (keeps your highest-priority provider)
+        #[arg(long)]
+        fix: bool,
+    },
+
+    /// Generate shell tab-completion scripts (powershell, bash, zsh, fish, elvish)
+    Completions {
+        /// Target shell
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
     },
 
     /// View or update preferred package managers in your config file (~/.config/blazy/config.toml)

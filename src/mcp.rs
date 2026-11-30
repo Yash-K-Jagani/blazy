@@ -437,3 +437,25 @@ fn mcp_err(message: &str) -> Value {
         "isError": true
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mcp_handles_initialize_and_tools_list() {
+        let registry = ProviderRegistry::new();
+        let config = BlazyConfig::default();
+
+        let init = handle_request(json!(1), "initialize", json!({}), &registry, &config).await;
+        assert!(init.error.is_none());
+        assert_eq!(
+            init.result.unwrap()["serverInfo"]["name"],
+            json!("blazy")
+        );
+
+        let tools = handle_request(json!(2), "tools/list", json!({}), &registry, &config).await;
+        let arr = tools.result.unwrap()["tools"].as_array().unwrap().clone();
+        assert_eq!(arr.len(), 8);
+    }
+}

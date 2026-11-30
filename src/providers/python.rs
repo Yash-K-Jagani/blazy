@@ -48,6 +48,10 @@ impl Provider for PythonProvider {
         }
     }
 
+    fn bin_candidates(&self) -> &'static [&'static str] {
+        self.kind.bin_candidates()
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supports_search: false,

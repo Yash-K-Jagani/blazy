@@ -18,6 +18,10 @@ impl Provider for ChocoProvider {
         "Chocolatey"
     }
 
+    fn bin_candidates(&self) -> &'static [&'static str] {
+        &["choco"]
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supports_search: true,

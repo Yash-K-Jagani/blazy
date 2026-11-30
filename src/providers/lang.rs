@@ -77,6 +77,20 @@ impl Provider for LangProvider {
         self.kind.display_name()
     }
 
+    fn bin_candidates(&self) -> &'static [&'static str] {
+        match self.kind {
+            LangKind::Yarn => &["yarn"],
+            LangKind::Bun => &["bun"],
+            LangKind::Deno => &["deno"],
+            LangKind::Go => &["go"],
+            LangKind::Dotnet => &["dotnet"],
+            LangKind::Gem => &["gem"],
+            LangKind::Composer => &["composer"],
+            LangKind::Luarocks => &["luarocks"],
+            LangKind::Dart => &["dart"],
+        }
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supports_search: matches!(

@@ -34,12 +34,24 @@ impl Manifest {
     }
 
     pub fn from_installed(installed: &[InstalledPackage]) -> Self {
+        Self::from_installed_with_pin(installed, false)
+    }
+
+    pub fn from_installed_with_pin(installed: &[InstalledPackage], pin: bool) -> Self {
         let mut packages: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for pkg in installed {
+            let entry = if pin {
+                match &pkg.version {
+                    Some(v) if !v.trim().is_empty() => format!("{}@{v}", pkg.id),
+                    _ => pkg.id.clone(),
+                }
+            } else {
+                pkg.id.clone()
+            };
             packages
                 .entry(pkg.provider.as_str().to_string())
                 .or_default()
-                .push(pkg.id.clone());
+                .push(entry);
         }
         for list in packages.values_mut() {
             list.sort();

@@ -32,6 +32,20 @@ pub trait Provider: Send + Sync {
     fn id(&self) -> ProviderId;
     fn display_name(&self) -> &'static str;
     fn capabilities(&self) -> ProviderCapabilities;
+    fn bin_candidates(&self) -> &'static [&'static str];
+    fn detect_fast(&self) -> ProviderStatus {
+        let exe = find_executable(self.bin_candidates());
+        ProviderStatus {
+            id: self.id(),
+            display_name: self.display_name().to_string(),
+            category: self.id().category(),
+            available: exe.is_some(),
+            version: None,
+            executable: exe,
+            capabilities: self.capabilities(),
+            notes: Vec::new(),
+        }
+    }
     async fn detect(&self) -> ProviderStatus;
     async fn search(&self, query: &str, timeout_secs: u64) -> Result<Vec<PackageCandidate>, String>;
     async fn list(&self, timeout_secs: u64) -> Result<Vec<InstalledPackage>, String>;
@@ -95,6 +109,18 @@ impl ProviderRegistry {
         self.providers.iter().find(|p| p.id() == id).cloned()
     }
 
+    pub fn detect_fast_all(&self) -> Vec<ProviderStatus> {
+        let mut statuses: Vec<ProviderStatus> =
+            self.providers.iter().map(|p| p.detect_fast()).collect();
+        statuses.sort_by_key(|s| {
+            ProviderId::ALL
+                .iter()
+                .position(|id| *id == s.id)
+                .unwrap_or(usize::MAX)
+        });
+        statuses
+    }
+
     pub async fn detect_all(&self) -> Vec<ProviderStatus> {
         let mut set = JoinSet::new();
         for p in &self.providers {
@@ -123,7 +149,7 @@ impl ProviderRegistry {
         filter: &[ProviderId],
         config: &BlazyConfig,
     ) -> (Vec<PackageCandidate>, Vec<String>) {
-        let statuses = self.detect_all().await;
+        let statuses = self.detect_fast_all();
         let mut set = JoinSet::new();
         let mut warnings = Vec::new();
 
@@ -186,7 +212,7 @@ impl ProviderRegistry {
         filter: &[ProviderId],
         config: &BlazyConfig,
     ) -> (Vec<InstalledPackage>, Vec<String>) {
-        let statuses = self.detect_all().await;
+        let statuses = self.detect_fast_all();
         let mut set = JoinSet::new();
         let mut warnings = Vec::new();
 
@@ -227,7 +253,7 @@ impl ProviderRegistry {
         filter: &[ProviderId],
         config: &BlazyConfig,
     ) -> (Vec<OutdatedPackage>, Vec<String>) {
-        let statuses = self.detect_all().await;
+        let statuses = self.detect_fast_all();
         let mut set = JoinSet::new();
         let mut warnings = Vec::new();
 
@@ -269,7 +295,7 @@ impl ProviderRegistry {
         allow_elevation: bool,
         config: &BlazyConfig,
     ) -> Result<(Vec<ExecutionPlan>, Vec<String>), String> {
-        let statuses = self.detect_all().await;
+        let statuses = self.detect_fast_all();
         let target = PackageTarget {
             explicit_provider: forced_provider,
             name: "*".to_string(),
@@ -331,7 +357,7 @@ impl ProviderRegistry {
     ) -> Result<(ExecutionPlan, Vec<String>), String> {
         let target = PackageTarget::parse(raw_target)?;
         let chosen_explicit = forced_provider.or(target.explicit_provider);
-        let statuses = self.detect_all().await;
+        let statuses = self.detect_fast_all();
 
         if let Some(id) = chosen_explicit {
             if config.is_denied(id) {

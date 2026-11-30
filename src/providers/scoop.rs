@@ -18,6 +18,10 @@ impl Provider for ScoopProvider {
         "Scoop"
     }
 
+    fn bin_candidates(&self) -> &'static [&'static str] {
+        &["scoop"]
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supports_search: true,

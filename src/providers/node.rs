@@ -65,6 +65,13 @@ impl Provider for NodeProvider {
         }
     }
 
+    fn bin_candidates(&self) -> &'static [&'static str] {
+        match self.kind {
+            NodeKind::Npm => &["npm"],
+            NodeKind::Pnpm => &["pnpm"],
+        }
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supports_search: true,

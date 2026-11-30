@@ -18,6 +18,10 @@ impl Provider for CargoProvider {
         "Cargo (crates.io)"
     }
 
+    fn bin_candidates(&self) -> &'static [&'static str] {
+        &["cargo"]
+    }
+
     fn capabilities(&self) -> ProviderCapabilities {
         ProviderCapabilities {
             supports_search: true,
