@@ -7,6 +7,8 @@
 
 Install `ripgrep` on any machine without guessing whether to use `scoop`, `winget`, `apt`, or `brew`; run ephemeral tools once (`blazy run ruff -- --version`) or cache them (`--keep`); audit cross-manager duplicates and `PATH` conflicts; and let AI agents manage packages safely via `--json`, `--ndjson`, or `blazy mcp`.
 
+![blazy terminal demo](assets/demo.gif)
+
 ### Quick Terminal Demo
 ```text
 $ blazy doctor
