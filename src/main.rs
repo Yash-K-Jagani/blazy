@@ -122,10 +122,11 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Commands::Sync { file, dry_run } => {
+        Commands::Sync { file, dry_run, locked } => {
             run_sync(
                 &file,
                 dry_run,
+                locked,
                 cli.json,
                 cli.yes,
                 cli.allow_elevation,
@@ -220,7 +221,7 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Which { command } => {
+        Commands::Which { command, fix } => {
             let report = diagnostics::inspect_which(&command);
             if cli.json {
                 print_json_ok(report, config_warnings);
@@ -235,6 +236,32 @@ async fn main() -> ExitCode {
                 }
                 if report.has_shadowing {
                     println!("\nwarning: multiple installations found on PATH; the first [active] binary wins.");
+                    if fix {
+                        let dirs: Vec<String> = report
+                            .matches
+                            .iter()
+                            .filter_map(|m| {
+                                std::path::Path::new(&m.path)
+                                    .parent()
+                                    .map(|p| p.display().to_string())
+                            })
+                            .collect();
+                        if let Some(primary) = dirs.first() {
+                            let shadowed: Vec<&str> = dirs.iter().skip(1).map(String::as_str).collect();
+                            println!("\nDry-run PATH fix (keep '{primary}', remove shadowed dirs from current shell):");
+                            if cfg!(windows) {
+                                println!(
+                                    "  $env:PATH = (\"{primary};\" + (($env:PATH -split ';' | Where-Object {{ $_ -notin @({}) }}) -join ';'))",
+                                    shadowed.iter().map(|d| format!("'{d}'")).collect::<Vec<_>>().join(", ")
+                                );
+                            } else {
+                                println!(
+                                    "  export PATH=\"{primary}:$(echo \"$PATH\" | tr ':' '\\n' | grep -vxF -e {} | paste -sd: -)\"",
+                                    shadowed.iter().map(|d| format!("'{d}'")).collect::<Vec<_>>().join(" -e ")
+                                );
+                            }
+                        }
+                    }
                 }
             }
             ExitCode::SUCCESS
@@ -282,13 +309,9 @@ async fn main() -> ExitCode {
                         if let Some(keep) = sorted.first() {
                             println!("Keeping {}:{} (highest priority):", keep.provider, keep.id);
                             for extra in sorted.iter().skip(1) {
-                                let should_remove = cli.yes
-                                    || (stdin_is_tty()
-                                        && confirm_prompt(&format!(
-                                            "  Uninstall duplicate {}:{}? [y/N]: ",
-                                            extra.provider, extra.id
-                                        )));
-                                if should_remove {
+                                let uninstall_cmd = format!("blazy uninstall {}:{}", extra.provider, extra.id);
+                                if cli.yes {
+                                    println!("  Running: {uninstall_cmd}");
                                     if let Ok((plan, _)) = registry
                                         .resolve_and_plan(
                                             ActionKind::Remove,
@@ -306,6 +329,8 @@ async fn main() -> ExitCode {
                                             Err(err) => eprintln!("  error: {err}"),
                                         }
                                     }
+                                } else {
+                                    println!("  Loser: {uninstall_cmd}  (pass -y to execute)");
                                 }
                             }
                         }
@@ -323,6 +348,7 @@ async fn main() -> ExitCode {
         Commands::Run {
             target,
             dry_run,
+            keep,
             args,
         } => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -340,10 +366,31 @@ async fn main() -> ExitCode {
                     }
                     match providers::exec::run_command(&plan.command, &plan.args, config.action_timeout_secs).await {
                         Ok(out) => {
+                            let mut kept_alias = None;
+                            if out.success() {
+                                if let Some(ref alias) = keep {
+                                    let base_len = plan.args.len().saturating_sub(args.len());
+                                    let base_args = plan.args[..base_len].to_vec();
+                                    let cache_path = runner::RunCache::default_path();
+                                    let mut cache = runner::RunCache::load(&cache_path);
+                                    cache.entries.insert(
+                                        alias.clone(),
+                                        runner::CachedRun {
+                                            runner: plan.runner.clone(),
+                                            command: plan.command.clone(),
+                                            base_args,
+                                        },
+                                    );
+                                    if cache.save(&cache_path).is_ok() {
+                                        kept_alias = Some(alias.clone());
+                                    }
+                                }
+                            }
                             if cli.json {
                                 print_json_ok(
                                     serde_json::json!({
                                         "plan": plan,
+                                        "kept_alias": kept_alias,
                                         "exit_code": out.exit_code,
                                         "stdout": out.stdout,
                                         "stderr": out.stderr,
@@ -357,6 +404,9 @@ async fn main() -> ExitCode {
                                 }
                                 if !out.stderr.trim().is_empty() {
                                     eprintln!("{}", out.stderr.trim_end());
+                                }
+                                if let Some(alias) = kept_alias {
+                                    println!("\nCached alias '{alias}' (reuse with `blazy run {alias} ...`).");
                                 }
                             }
                             if out.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE }

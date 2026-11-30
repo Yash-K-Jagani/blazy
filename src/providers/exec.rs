@@ -163,6 +163,28 @@ pub fn first_non_empty_line(text: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
+/// Strip ANSI escape sequences (CSI / OSC) from subprocess output.
+pub fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if matches!(chars.peek(), Some('[')) {
+                chars.next();
+                while let Some(&next) = chars.peek() {
+                    chars.next();
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 pub async fn run_command_streaming<F>(
     program: &str,
     args: &[String],

@@ -495,6 +495,7 @@ description: Use `blazy` as a unified, AI-safe meta-package manager across scoop
 pub async fn run_sync(
     file: &str,
     dry_run: bool,
+    locked: bool,
     json: bool,
     yes: bool,
     allow_elevation: bool,
@@ -532,6 +533,23 @@ pub async fn run_sync(
     };
 
     let missing: Vec<_> = entries.iter().filter(|e| !e.already_installed).cloned().collect();
+    if locked && !missing.is_empty() {
+        let names: Vec<String> = missing
+            .iter()
+            .map(|m| match m.provider {
+                Some(p) => format!("{p}:{}", m.target),
+                None => m.target.clone(),
+            })
+            .collect();
+        emit_error(
+            json,
+            "SYNC_LOCKED_DRIFT",
+            &format!("manifest and installed packages drifted; missing: {}", names.join(", ")),
+            Some("Run `blazy sync` without `--locked` to install missing packages.".to_string()),
+        );
+        return ExitCode::FAILURE;
+    }
+
     if missing.is_empty() {
         if json {
             print_json_ok(serde_json::json!({ "in_sync": true, "plans": [] }), warnings);

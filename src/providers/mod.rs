@@ -209,7 +209,7 @@ impl ProviderRegistry {
             }
             if let Some(provider) = self.get(status.id) {
                 let q = query.to_string();
-                let timeout = config.query_timeout_secs;
+                let timeout = config.timeout_for(status.id);
                 set.spawn(async move { (provider.id(), provider.search(&q, timeout).await) });
             }
         }
@@ -265,7 +265,7 @@ impl ProviderRegistry {
                 continue;
             }
             if let Some(provider) = self.get(status.id) {
-                let timeout = config.query_timeout_secs;
+                let timeout = config.timeout_for(status.id);
                 set.spawn(async move { (provider.id(), provider.list(timeout).await) });
             }
         }
@@ -306,7 +306,7 @@ impl ProviderRegistry {
                 continue;
             }
             if let Some(provider) = self.get(status.id) {
-                let timeout = config.query_timeout_secs;
+                let timeout = config.timeout_for(status.id);
                 set.spawn(async move { (provider.id(), provider.outdated(timeout).await) });
             }
         }

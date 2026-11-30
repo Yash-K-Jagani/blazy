@@ -102,10 +102,20 @@ pub fn inspect_which(command: &str) -> WhichReport {
 pub fn find_duplicates(installed: &[InstalledPackage]) -> Vec<DuplicateGroup> {
     let mut grouped: BTreeMap<String, Vec<DuplicateOwner>> = BTreeMap::new();
     for pkg in installed {
-        let key = catalog::lookup(&pkg.name)
-            .or_else(|| catalog::lookup(&pkg.id))
-            .map(|e| e.canonical.to_string())
-            .unwrap_or_else(|| pkg.name.to_ascii_lowercase());
+        let catalog_hit = catalog::lookup(&pkg.name).or_else(|| catalog::lookup(&pkg.id));
+        let key = if let Some(entry) = catalog_hit {
+            entry.canonical.to_string()
+        } else {
+            let name_l = pkg.name.to_ascii_lowercase();
+            // Avoid false-positive collisions between language libraries (e.g. `paint` gem) and OS/GUI apps (e.g. Windows Paint)
+            match pkg.provider.category() {
+                crate::model::ProviderCategory::Ruby
+                | crate::model::ProviderCategory::Php
+                | crate::model::ProviderCategory::Lua
+                | crate::model::ProviderCategory::Dart => format!("{}:{name_l}", pkg.provider.as_str()),
+                _ => name_l,
+            }
+        };
         let list = grouped.entry(key).or_default();
         if !list.iter().any(|o| o.provider == pkg.provider) {
             list.push(DuplicateOwner {
@@ -167,6 +177,26 @@ mod tests {
         assert_eq!(dups.len(), 1);
         assert_eq!(dups[0].canonical, "ripgrep");
         assert_eq!(dups[0].owners.len(), 2);
+    }
+
+    #[test]
+    fn suppresses_gem_vs_winget_false_positive() {
+        let installed = vec![
+            InstalledPackage {
+                provider: ProviderId::Gem,
+                id: "paint".to_string(),
+                name: "paint".to_string(),
+                version: Some("2.3.0".to_string()),
+            },
+            InstalledPackage {
+                provider: ProviderId::Winget,
+                id: "Microsoft.Paint".to_string(),
+                name: "Paint".to_string(),
+                version: Some("11.2402".to_string()),
+            },
+        ];
+        let dups = find_duplicates(&installed);
+        assert!(dups.is_empty());
     }
 
     #[test]

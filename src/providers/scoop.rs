@@ -2,7 +2,7 @@ use crate::model::{
     ActionKind, ExecutionPlan, InstalledPackage, OutdatedPackage, PackageCandidate, PackageTarget,
     ProviderCapabilities, ProviderId,
 };
-use crate::providers::exec::{find_executable, run_command};
+use crate::providers::exec::{find_executable, run_command, strip_ansi};
 use crate::providers::{score_match, Provider};
 use async_trait::async_trait;
 
@@ -102,8 +102,9 @@ impl Provider for ScoopProvider {
 }
 
 pub fn parse_scoop_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
+    let clean = strip_ansi(stdout);
     let mut results = Vec::new();
-    for line in stdout.lines() {
+    for line in clean.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty()
             || trimmed.starts_with("Results from")
@@ -135,8 +136,9 @@ pub fn parse_scoop_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
 }
 
 pub fn parse_scoop_list(stdout: &str) -> Vec<InstalledPackage> {
+    let clean = strip_ansi(stdout);
     let mut results = Vec::new();
-    for line in stdout.lines() {
+    for line in clean.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty()
             || trimmed.starts_with("Installed apps")
@@ -159,8 +161,9 @@ pub fn parse_scoop_list(stdout: &str) -> Vec<InstalledPackage> {
 }
 
 pub fn parse_scoop_status(stdout: &str) -> Vec<OutdatedPackage> {
+    let clean = strip_ansi(stdout);
     let mut results = Vec::new();
-    for line in stdout.lines() {
+    for line in clean.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty()
             || trimmed.starts_with("WARN")
@@ -168,6 +171,7 @@ pub fn parse_scoop_status(stdout: &str) -> Vec<OutdatedPackage> {
             || trimmed.starts_with("Updates are available")
             || trimmed.starts_with("Name")
             || trimmed.starts_with("---")
+            || trimmed.chars().all(|c| c == '-')
         {
             continue;
         }

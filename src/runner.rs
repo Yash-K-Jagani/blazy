@@ -1,7 +1,9 @@
+use crate::config::BlazyConfig;
 use crate::model::{PackageTarget, ProviderId};
 use crate::providers::exec::find_executable;
-use serde::Serialize;
-use std::path::Path;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProjectContext {
@@ -76,11 +78,63 @@ pub fn detect_project_context(dir: &Path) -> ProjectContext {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CachedRun {
+    pub runner: String,
+    pub command: String,
+    pub base_args: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RunCache {
+    pub entries: BTreeMap<String, CachedRun>,
+}
+
+impl RunCache {
+    pub fn default_path() -> PathBuf {
+        BlazyConfig::global_config_path()
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("run_cache.json")
+    }
+
+    pub fn load(path: &Path) -> Self {
+        if !path.exists() {
+            return Self::default();
+        }
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<RunCache>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let rendered = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(path, rendered)
+            .map_err(|e| format!("failed to write run cache {}: {e}", path.display()))
+    }
+}
+
 pub fn plan_ephemeral_run(
     raw_target: &str,
     tool_args: &[String],
     cwd: &Path,
 ) -> Result<EphemeralPlan, String> {
+    let cache = RunCache::load(&RunCache::default_path());
+    if let Some(cached) = cache.entries.get(raw_target) {
+        let mut args = cached.base_args.clone();
+        args.extend_from_slice(tool_args);
+        return Ok(EphemeralPlan {
+            runner: format!("cached:{}", cached.runner),
+            command: cached.command.clone(),
+            args,
+            notes: vec![format!("Using cached alias '{raw_target}' from run_cache.json")],
+        });
+    }
+
     let target = PackageTarget::parse(raw_target)?;
     let ctx = detect_project_context(cwd);
 

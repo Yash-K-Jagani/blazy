@@ -154,6 +154,10 @@ pub enum Commands {
         /// Show what would be installed without modifying the system
         #[arg(long)]
         dry_run: bool,
+
+        /// Fail with non-zero exit code if manifest/lockfile and installed state drift (CI mode)
+        #[arg(long)]
+        locked: bool,
     },
 
     /// Show recent package actions recorded in the audit log
@@ -181,6 +185,10 @@ pub enum Commands {
     Which {
         /// Command or binary name (e.g. rg, node, python, cargo)
         command: String,
+
+        /// Print a dry-run PATH reorder command to resolve shadowing
+        #[arg(long)]
+        fix: bool,
     },
 
     /// Audit installed packages for cross-provider duplicates and conflicts
@@ -209,12 +217,16 @@ pub enum Commands {
 
     /// Run a tool ephemerally without installing it globally (e.g. `blazy run ruff -- --version`)
     Run {
-        /// Tool or package target (e.g. ruff, uv:ruff, bun:biome)
+        /// Tool or package target (e.g. ruff, uv:ruff, bun:biome, or a cached alias)
         target: String,
 
         /// Show the ephemeral execution plan without running it
         #[arg(long)]
         dry_run: bool,
+
+        /// Cache this tool under an alias in ~/.config/blazy/run_cache.json for instant reuse
+        #[arg(long)]
+        keep: Option<String>,
 
         /// Arguments passed through to the tool
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]

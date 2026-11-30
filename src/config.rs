@@ -1,5 +1,6 @@
 use crate::model::ProviderId;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -11,8 +12,10 @@ pub struct BlazyConfig {
     pub denied_providers: Vec<ProviderId>,
     /// Whether plans that may trigger UAC / admin elevation are permitted.
     pub allow_elevation: bool,
-    /// Timeout in seconds for search/list subprocesses.
+    /// Timeout in seconds for search/list/outdated subprocesses.
     pub query_timeout_secs: u64,
+    /// Per-provider query timeout overrides in seconds (e.g. `gem = 90`).
+    pub provider_timeouts: BTreeMap<ProviderId, u64>,
     /// Timeout in seconds for install/remove/update subprocesses.
     pub action_timeout_secs: u64,
 }
@@ -46,12 +49,19 @@ impl Default for BlazyConfig {
             denied_providers: Vec::new(),
             allow_elevation: false,
             query_timeout_secs: 25,
+            provider_timeouts: BTreeMap::from([(ProviderId::Gem, 90)]),
             action_timeout_secs: 300,
         }
     }
 }
 
 impl BlazyConfig {
+    pub fn timeout_for(&self, id: ProviderId) -> u64 {
+        self.provider_timeouts
+            .get(&id)
+            .copied()
+            .unwrap_or(self.query_timeout_secs)
+    }
     pub fn load() -> (Self, Vec<String>) {
         Self::load_with_source().0
     }
