@@ -2,8 +2,14 @@
 name = "blazy"
 version = "0.2.0"
 edition = "2021"
-description = "A unified meta-package manager for humans and AI"
+description = "Unified, AI-safe meta-package manager for 22 OS and language package managers"
 license = "MIT"
+repository = "https://github.com/Yash-K-Jagani/blazy"
+homepage = "https://github.com/Yash-K-Jagani/blazy"
+readme = "README.md"
+keywords = ["package-manager", "cli", "mcp", "ai-agents", "devtools"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["assets/", ".github/", "packaging/", "install.ps1", "install.sh"]
 
 [dependencies]
 async-trait = "0.1"

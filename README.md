@@ -1,6 +1,7 @@
 # blazy
 
 [![CI](https://github.com/Yash-K-Jagani/blazy/actions/workflows/ci.yml/badge.svg)](https://github.com/Yash-K-Jagani/blazy/actions/workflows/ci.yml)
+[![Crates.io](https://img.shields.io/crates/v/blazy)](https://crates.io/crates/blazy)
 [![Release](https://img.shields.io/github/v/release/Yash-K-Jagani/blazy)](https://github.com/Yash-K-Jagani/blazy/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-informational)](#installation)
@@ -96,7 +97,7 @@ Verify release checksums via `SHA256SUMS.txt` on [GitHub Releases](https://githu
 
 ### Cargo
 ```powershell
-cargo install --git https://github.com/Yash-K-Jagani/blazy
+cargo install blazy --locked
 ```
 
 ### Scoop / Winget / Homebrew
