@@ -1,11 +1,11 @@
 PackageIdentifier: YashKJagani.blazy
-PackageVersion: 0.3.5
+PackageVersion: 0.4.0
 PackageLocale: en-US
 Publisher: Yash-K-Jagani
 PackageName: blazy
 PackageUrl: https://github.com/Yash-K-Jagani/blazy
 License: MIT
-ShortDescription: Unified, AI-safe meta-package manager for 28 OS and language managers
+ShortDescription: Unified, AI-safe meta-package manager for 34 OS and language managers
 Installers:
   - Architecture: x64
     InstallerType: zip
@@ -13,7 +13,7 @@ Installers:
     NestedInstallerFiles:
       - RelativeFilePath: blazy.exe
         PortableCommandAlias: blazy
-    InstallerUrl: https://github.com/Yash-K-Jagani/blazy/releases/download/v0.3.5/blazy-windows-x86_64.zip
+    InstallerUrl: https://github.com/Yash-K-Jagani/blazy/releases/download/v0.4.0/blazy-windows-x86_64.zip
     InstallerSha256: b28a8f546b0f2520f1a85981d98eb6636ca320b701e585deee9565c9db9c5b8d
 ManifestType: singleton
 ManifestVersion: 1.6.0

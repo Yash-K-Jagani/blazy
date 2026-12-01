@@ -27,6 +27,7 @@ pub enum ProviderId {
     Deno,
     Uv,
     Pip,
+    Pipx,
     Cargo,
     Go,
     Dotnet,
@@ -34,11 +35,16 @@ pub enum ProviderId {
     Composer,
     Luarocks,
     Dart,
+    Cabal,
+    Opam,
+    Nimble,
+    Cpanm,
+    Vcpkg,
     Github,
 }
 
 impl ProviderId {
-    pub const ALL: [ProviderId; 28] = [
+    pub const ALL: [ProviderId; 34] = [
         ProviderId::Scoop,
         ProviderId::Winget,
         ProviderId::Choco,
@@ -59,6 +65,7 @@ impl ProviderId {
         ProviderId::Deno,
         ProviderId::Uv,
         ProviderId::Pip,
+        ProviderId::Pipx,
         ProviderId::Cargo,
         ProviderId::Go,
         ProviderId::Dotnet,
@@ -66,6 +73,11 @@ impl ProviderId {
         ProviderId::Composer,
         ProviderId::Luarocks,
         ProviderId::Dart,
+        ProviderId::Cabal,
+        ProviderId::Opam,
+        ProviderId::Nimble,
+        ProviderId::Cpanm,
+        ProviderId::Vcpkg,
         ProviderId::Github,
     ];
 
@@ -91,6 +103,7 @@ impl ProviderId {
             ProviderId::Deno => "deno",
             ProviderId::Uv => "uv",
             ProviderId::Pip => "pip",
+            ProviderId::Pipx => "pipx",
             ProviderId::Cargo => "cargo",
             ProviderId::Go => "go",
             ProviderId::Dotnet => "dotnet",
@@ -98,6 +111,11 @@ impl ProviderId {
             ProviderId::Composer => "composer",
             ProviderId::Luarocks => "luarocks",
             ProviderId::Dart => "dart",
+            ProviderId::Cabal => "cabal",
+            ProviderId::Opam => "opam",
+            ProviderId::Nimble => "nimble",
+            ProviderId::Cpanm => "cpanm",
+            ProviderId::Vcpkg => "vcpkg",
             ProviderId::Github => "github",
         }
     }
@@ -117,11 +135,12 @@ impl ProviderId {
             | ProviderId::Mise
             | ProviderId::Flatpak
             | ProviderId::Snap
+            | ProviderId::Vcpkg
             | ProviderId::Github => ProviderCategory::System,
             ProviderId::Npm | ProviderId::Pnpm | ProviderId::Yarn | ProviderId::Bun | ProviderId::Deno => {
                 ProviderCategory::Node
             }
-            ProviderId::Uv | ProviderId::Pip => ProviderCategory::Python,
+            ProviderId::Uv | ProviderId::Pip | ProviderId::Pipx => ProviderCategory::Python,
             ProviderId::Cargo => ProviderCategory::Rust,
             ProviderId::Go => ProviderCategory::Go,
             ProviderId::Dotnet => ProviderCategory::Dotnet,
@@ -129,6 +148,10 @@ impl ProviderId {
             ProviderId::Composer => ProviderCategory::Php,
             ProviderId::Luarocks => ProviderCategory::Lua,
             ProviderId::Dart => ProviderCategory::Dart,
+            ProviderId::Cabal => ProviderCategory::Haskell,
+            ProviderId::Opam => ProviderCategory::Ocaml,
+            ProviderId::Nimble => ProviderCategory::Nim,
+            ProviderId::Cpanm => ProviderCategory::Perl,
         }
     }
 }
@@ -164,6 +187,7 @@ impl FromStr for ProviderId {
             "deno" => Ok(ProviderId::Deno),
             "uv" => Ok(ProviderId::Uv),
             "pip" | "pip3" => Ok(ProviderId::Pip),
+            "pipx" => Ok(ProviderId::Pipx),
             "cargo" => Ok(ProviderId::Cargo),
             "go" | "golang" => Ok(ProviderId::Go),
             "dotnet" => Ok(ProviderId::Dotnet),
@@ -171,6 +195,11 @@ impl FromStr for ProviderId {
             "composer" => Ok(ProviderId::Composer),
             "luarocks" => Ok(ProviderId::Luarocks),
             "dart" | "pub" => Ok(ProviderId::Dart),
+            "cabal" | "haskell" => Ok(ProviderId::Cabal),
+            "opam" | "ocaml" => Ok(ProviderId::Opam),
+            "nimble" | "nim" => Ok(ProviderId::Nimble),
+            "cpanm" | "cpan" | "perl" => Ok(ProviderId::Cpanm),
+            "vcpkg" => Ok(ProviderId::Vcpkg),
             "github" | "gh-release" => Ok(ProviderId::Github),
             other => Err(format!("unknown provider '{other}'")),
         }
@@ -190,6 +219,10 @@ pub enum ProviderCategory {
     Php,
     Lua,
     Dart,
+    Haskell,
+    Ocaml,
+    Nim,
+    Perl,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

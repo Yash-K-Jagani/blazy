@@ -42,7 +42,7 @@ blazy run --keep ruff ruff -- --version
 blazy tool ruff -- check .            # Instant reuse from cache
 ```
 
-### 2. One-Command Install, Outdated & Update Across 28 Managers
+### 2. One-Command Install, Outdated & Update Across 34 Managers
 ```powershell
 blazy config prefer scoop winget npm bun uv cargo
 blazy install rg                      # Resolves scoop:ripgrep / winget:BurntSushi.ripgrep.MSVC / apt:ripgrep
@@ -97,7 +97,7 @@ Any coding agent can install `blazy`, register its skill, and connect via MCP in
 
 | Capability | `blazy` | `scoop` / `winget` / `brew` | `mise` / `asdf` | `nix` |
 | :--- | :---: | :---: | :---: | :---: |
-| Unifies 28 existing OS + language managers | **Yes** | Single ecosystem | Language runtimes | Own store |
+| Unifies 34 existing OS + language managers | **Yes** | Single ecosystem | Language runtimes | Own store |
 | Cross-provider `which --fix` & `audit` | **Yes** | No | No | No |
 | Ephemeral `run` + `--keep` alias | **Yes** | No | No | `nix run` |
 | Native `--json`, `--ndjson`, & `mcp` server | **Yes** | Partial / No | Partial | Partial |
@@ -157,7 +157,7 @@ blazy undo                            # Roll back last add/remove
 ## Why It's Fast
 - **Single-pass `PATH` index (`OnceLock`):** Scans `PATH` directories once per run instead of spawning `--version` subprocesses on every `plan`, `search`, or `install`.
 - **Zero-network catalog resolution:** `blazy install rg` or `blazy plan install python` resolves canonical aliases instantaneously before falling back to network search.
-- **Targeted `uninstall` / `update`:** Checks `PATH` ownership and catalog mappings first instead of running `list` across all 28 providers.
+- **Targeted `uninstall` / `update`:** Checks `PATH` ownership and catalog mappings first instead of running `list` across all 34 providers.
 - **Parallel `sync` & `update *`:** Runs independent provider installs/updates concurrently across different managers.
 
 ---

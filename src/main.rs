@@ -751,8 +751,9 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
         }
         Commands::Catalog { action } => match action {
             CatalogAction::List => {
+                let all = catalog::all_entries();
                 if cli.json {
-                    let entries: Vec<_> = catalog::CATALOG
+                    let entries: Vec<_> = all
                         .iter()
                         .map(|e| {
                             serde_json::json!({
@@ -769,16 +770,17 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                         .collect();
                     print_json_ok(entries, config_warnings);
                 } else {
-                    println!("{:<14} {:<14} {}", "CANONICAL", "ALIASES", "SUMMARY");
+                    println!("{:<18} {:<14} {}", "CANONICAL", "ALIASES", "SUMMARY");
                     println!("{}", "-".repeat(72));
-                    for e in catalog::CATALOG {
+                    for e in all {
                         let aliases = if e.aliases.is_empty() {
                             "-".to_string()
                         } else {
                             e.aliases.join(", ")
                         };
-                        println!("{:<14} {:<14} {}", e.canonical, aliases, e.summary);
+                        println!("{:<18} {:<14} {}", e.canonical, aliases, e.summary);
                     }
+                    println!("\nTotal catalog entries: {}", all.len());
                 }
                 ExitCode::SUCCESS
             }

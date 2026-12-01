@@ -36,6 +36,7 @@ impl Manifest {
             .map_err(|e| format!("failed to write manifest {}: {e}", path.display()))
     }
 
+    #[cfg(test)]
     pub fn from_installed_with_pin(installed: &[InstalledPackage], pin: bool) -> Self {
         Self::from_installed_opts(installed, pin, false)
     }

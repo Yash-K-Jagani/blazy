@@ -17,6 +17,12 @@ pub enum LangKind {
     Composer,
     Luarocks,
     Dart,
+    Pipx,
+    Cabal,
+    Opam,
+    Nimble,
+    Cpanm,
+    Vcpkg,
 }
 
 pub struct LangProvider {
@@ -35,6 +41,12 @@ impl LangKind {
             LangKind::Composer => "composer",
             LangKind::Luarocks => "luarocks",
             LangKind::Dart => "dart",
+            LangKind::Pipx => "pipx",
+            LangKind::Cabal => "cabal",
+            LangKind::Opam => "opam",
+            LangKind::Nimble => "nimble",
+            LangKind::Cpanm => "cpanm",
+            LangKind::Vcpkg => "vcpkg",
         }
     }
 
@@ -49,6 +61,12 @@ impl LangKind {
             LangKind::Composer => ProviderId::Composer,
             LangKind::Luarocks => ProviderId::Luarocks,
             LangKind::Dart => ProviderId::Dart,
+            LangKind::Pipx => ProviderId::Pipx,
+            LangKind::Cabal => ProviderId::Cabal,
+            LangKind::Opam => ProviderId::Opam,
+            LangKind::Nimble => ProviderId::Nimble,
+            LangKind::Cpanm => ProviderId::Cpanm,
+            LangKind::Vcpkg => ProviderId::Vcpkg,
         }
     }
 
@@ -63,6 +81,12 @@ impl LangKind {
             LangKind::Composer => "Composer (PHP global)",
             LangKind::Luarocks => "LuaRocks (Lua)",
             LangKind::Dart => "Dart Pub (global)",
+            LangKind::Pipx => "pipx (Python CLI)",
+            LangKind::Cabal => "Cabal (Haskell)",
+            LangKind::Opam => "opam (OCaml)",
+            LangKind::Nimble => "Nimble (Nim)",
+            LangKind::Cpanm => "cpanm (Perl)",
+            LangKind::Vcpkg => "vcpkg (C/C++)",
         }
     }
 }
@@ -88,12 +112,19 @@ impl Provider for LangProvider {
             LangKind::Composer => &["composer"],
             LangKind::Luarocks => &["luarocks"],
             LangKind::Dart => &["dart"],
+            LangKind::Pipx => &["pipx"],
+            LangKind::Cabal => &["cabal"],
+            LangKind::Opam => &["opam"],
+            LangKind::Nimble => &["nimble"],
+            LangKind::Cpanm => &["cpanm"],
+            LangKind::Vcpkg => &["vcpkg"],
         }
     }
 
     fn version_arg(&self) -> &'static str {
         match self.kind {
             LangKind::Go => "version",
+            LangKind::Vcpkg => "version",
             _ => "--version",
         }
     }
@@ -102,14 +133,20 @@ impl Provider for LangProvider {
         ProviderCapabilities {
             supports_search: matches!(
                 self.kind,
-                LangKind::Dotnet | LangKind::Gem | LangKind::Composer | LangKind::Luarocks
+                LangKind::Dotnet
+                    | LangKind::Gem
+                    | LangKind::Composer
+                    | LangKind::Luarocks
+                    | LangKind::Opam
+                    | LangKind::Nimble
+                    | LangKind::Vcpkg
             ),
-            supports_list: !matches!(self.kind, LangKind::Go | LangKind::Deno),
+            supports_list: !matches!(self.kind, LangKind::Go | LangKind::Deno | LangKind::Cpanm),
             supports_update_all: matches!(
                 self.kind,
-                LangKind::Bun | LangKind::Gem | LangKind::Composer
+                LangKind::Bun | LangKind::Gem | LangKind::Composer | LangKind::Pipx | LangKind::Opam
             ),
-            supports_json: false,
+            supports_json: matches!(self.kind, LangKind::Pipx),
             may_require_elevation: false,
         }
     }
@@ -338,6 +375,42 @@ impl Provider for LangProvider {
                 }
                 Ok(parse_dart_pub_list(&out.stdout))
             }
+            LangKind::Pipx => {
+                let out = run_command(&bin, &["list".into(), "--json".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_pipx_list_json(&out.stdout))
+            }
+            LangKind::Cabal => {
+                let out = run_command(&bin, &["list".into(), "--installed".into(), "--simple-output".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_space_pkg_list(&out.stdout, ProviderId::Cabal))
+            }
+            LangKind::Opam => {
+                let out = run_command(&bin, &["list".into(), "--installed".into(), "--short".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_space_pkg_list(&out.stdout, ProviderId::Opam))
+            }
+            LangKind::Nimble => {
+                let out = run_command(&bin, &["list".into(), "-i".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_space_pkg_list(&out.stdout, ProviderId::Nimble))
+            }
+            LangKind::Vcpkg => {
+                let out = run_command(&bin, &["list".into()], timeout_secs).await?;
+                if !out.success() {
+                    return Ok(Vec::new());
+                }
+                Ok(parse_space_pkg_list(&out.stdout, ProviderId::Vcpkg))
+            }
+            LangKind::Cpanm => Ok(Vec::new()),
         }
     }
 
@@ -497,6 +570,40 @@ impl Provider for LangProvider {
                 }
                 vec!["pub".into(), "global".into(), "activate".into(), target.name.clone()]
             }
+            (LangKind::Pipx, ActionKind::Add) => vec!["install".into(), spec.clone()],
+            (LangKind::Pipx, ActionKind::Remove) => vec!["uninstall".into(), target.name.clone()],
+            (LangKind::Pipx, ActionKind::Update) => {
+                if target.name == "*" {
+                    vec!["upgrade-all".into()]
+                } else {
+                    vec!["upgrade".into(), target.name.clone()]
+                }
+            }
+            (LangKind::Cabal, ActionKind::Add) => vec!["install".into(), target.name.clone()],
+            (LangKind::Cabal, ActionKind::Remove) => {
+                return Err("cabal does not support clean package uninstall; remove the binary from ~/.cabal/bin".to_string());
+            }
+            (LangKind::Cabal, ActionKind::Update) => vec!["update".into()],
+            (LangKind::Opam, ActionKind::Add) => vec!["install".into(), "-y".into(), target.name.clone()],
+            (LangKind::Opam, ActionKind::Remove) => vec!["remove".into(), "-y".into(), target.name.clone()],
+            (LangKind::Opam, ActionKind::Update) => {
+                if target.name == "*" {
+                    vec!["upgrade".into(), "-y".into()]
+                } else {
+                    vec!["upgrade".into(), "-y".into(), target.name.clone()]
+                }
+            }
+            (LangKind::Nimble, ActionKind::Add) => vec!["install".into(), "-y".into(), target.name.clone()],
+            (LangKind::Nimble, ActionKind::Remove) => vec!["uninstall".into(), "-y".into(), target.name.clone()],
+            (LangKind::Nimble, ActionKind::Update) => {
+                return Err("nimble does not support in-place `update`; re-install with `blazy install nimble:<pkg>`".to_string());
+            }
+            (LangKind::Cpanm, ActionKind::Add) => vec![target.name.clone()],
+            (LangKind::Cpanm, ActionKind::Remove) => vec!["--uninstall".into(), "--force".into(), target.name.clone()],
+            (LangKind::Cpanm, ActionKind::Update) => vec![target.name.clone()],
+            (LangKind::Vcpkg, ActionKind::Add) => vec!["install".into(), target.name.clone()],
+            (LangKind::Vcpkg, ActionKind::Remove) => vec!["remove".into(), target.name.clone()],
+            (LangKind::Vcpkg, ActionKind::Update) => vec!["upgrade".into(), "--no-dry-run".into()],
         };
 
         Ok(ExecutionPlan {
@@ -592,6 +699,55 @@ pub fn parse_luarocks_porcelain(stdout: &str) -> Vec<InstalledPackage> {
         .collect()
 }
 
+pub fn parse_pipx_list_json(stdout: &str) -> Vec<InstalledPackage> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(stdout) else {
+        return Vec::new();
+    };
+    let Some(venvs) = val.get("venvs").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    venvs
+        .iter()
+        .map(|(name, info)| {
+            let version = info
+                .get("metadata")
+                .and_then(|m| m.get("main_package"))
+                .and_then(|p| p.get("package_version"))
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            InstalledPackage {
+                provider: ProviderId::Pipx,
+                id: name.clone(),
+                name: name.clone(),
+                version,
+            }
+        })
+        .collect()
+}
+
+pub fn parse_space_pkg_list(stdout: &str, provider: ProviderId) -> Vec<InstalledPackage> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                return None;
+            }
+            let mut cols = trimmed.split_whitespace();
+            let name = cols.next()?;
+            let version = cols
+                .next()
+                .map(|v| v.trim_matches(|c| c == '[' || c == ']' || c == '(' || c == ')').to_string());
+            Some(InstalledPackage {
+                provider,
+                id: name.to_string(),
+                name: name.to_string(),
+                version,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,5 +777,21 @@ mod tests {
         assert_eq!(rocks[0].name, "luasocket");
         assert_eq!(rocks[0].version.as_deref(), Some("3.1.0-1"));
         assert!(parse_luarocks_porcelain("").is_empty());
+    }
+
+    #[test]
+    fn parses_pipx_and_space_pkg_outputs() {
+        let pipx = parse_pipx_list_json(
+            r#"{"venvs":{"black":{"metadata":{"main_package":{"package_version":"24.10.0"}}}}}"#,
+        );
+        assert_eq!(pipx.len(), 1);
+        assert_eq!(pipx[0].provider, ProviderId::Pipx);
+        assert_eq!(pipx[0].name, "black");
+        assert_eq!(pipx[0].version.as_deref(), Some("24.10.0"));
+
+        let cabal = parse_space_pkg_list("ShellCheck 0.10.0\nhlint 3.8\n", ProviderId::Cabal);
+        assert_eq!(cabal.len(), 2);
+        assert_eq!(cabal[0].name, "ShellCheck");
+        assert_eq!(cabal[0].version.as_deref(), Some("0.10.0"));
     }
 }

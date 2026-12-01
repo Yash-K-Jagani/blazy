@@ -610,14 +610,18 @@ pub static CATALOG: &[CatalogEntry] = &[
 ];
 
 static ALL_DYNAMIC_CATALOG: OnceLock<(Vec<DynamicCatalogEntry>, HashMap<String, usize>)> = OnceLock::new();
+const EMBEDDED_CATALOG_JSON: &str = include_str!("../catalog.json");
 
 fn all_dynamic_catalog() -> &'static (Vec<DynamicCatalogEntry>, HashMap<String, usize>) {
     ALL_DYNAMIC_CATALOG.get_or_init(|| {
         let user = user_catalog();
-        let mut entries = Vec::with_capacity(user.len() + CATALOG.len());
-        let mut index = HashMap::with_capacity((user.len() + CATALOG.len()) * 2);
+        let embedded: Vec<DynamicCatalogEntry> =
+            serde_json::from_str(EMBEDDED_CATALOG_JSON).unwrap_or_default();
+        let cap = user.len() + CATALOG.len() + embedded.len();
+        let mut entries = Vec::with_capacity(cap);
+        let mut index = HashMap::with_capacity(cap * 2);
 
-        // User catalog entries take precedence over built-in entries.
+        // 1. User catalog entries take highest precedence.
         for entry in user {
             let idx = entries.len();
             index.entry(entry.canonical.to_ascii_lowercase()).or_insert(idx);
@@ -627,9 +631,14 @@ fn all_dynamic_catalog() -> &'static (Vec<DynamicCatalogEntry>, HashMap<String, 
             entries.push(entry.clone());
         }
 
+        // 2. Curated cross-OS entries take precedence over single-provider entries.
         for e in CATALOG {
+            let key = e.canonical.to_ascii_lowercase();
+            if index.contains_key(&key) {
+                continue;
+            }
             let idx = entries.len();
-            index.entry(e.canonical.to_ascii_lowercase()).or_insert(idx);
+            index.entry(key).or_insert(idx);
             for alias in e.aliases {
                 index.entry(alias.to_ascii_lowercase()).or_insert(idx);
             }
@@ -649,8 +658,26 @@ fn all_dynamic_catalog() -> &'static (Vec<DynamicCatalogEntry>, HashMap<String, 
             });
         }
 
+        // 3. Embedded 4,000+ tool catalog fills in everything else.
+        for entry in embedded {
+            let key = entry.canonical.to_ascii_lowercase();
+            if index.contains_key(&key) {
+                continue;
+            }
+            let idx = entries.len();
+            index.entry(key).or_insert(idx);
+            for alias in &entry.aliases {
+                index.entry(alias.to_ascii_lowercase()).or_insert(idx);
+            }
+            entries.push(entry);
+        }
+
         (entries, index)
     })
+}
+
+pub fn all_entries() -> &'static [DynamicCatalogEntry] {
+    &all_dynamic_catalog().0
 }
 
 pub fn lookup_dynamic(query: &str) -> Option<&'static DynamicCatalogEntry> {

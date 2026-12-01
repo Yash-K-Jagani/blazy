@@ -128,7 +128,7 @@ fn cli_json_doctor_schema_contract() {
     assert_eq!(json["schema_version"], "1.0");
     assert_eq!(json["ok"], true);
     let providers = json["data"].as_array().expect("providers array");
-    assert_eq!(providers.len(), 28);
+    assert_eq!(providers.len(), 34);
     for p in providers {
         assert!(p["id"].is_string());
         assert!(p["display_name"].is_string());

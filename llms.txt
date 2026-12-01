@@ -1,6 +1,6 @@
 # blazy
 
-> Unified, AI-safe meta-package manager for 28 OS and language package managers (`scoop`, `winget`, `choco`, `brew`, `apt`, `pacman`, `dnf`, `apk`, `zypper`, `nix`, `mise`, `flatpak`, `snap`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `uv`, `pip`, `cargo`, `go`, `dotnet`, `gem`, `composer`, `luarocks`, `dart`, `github`).
+> Unified, AI-safe meta-package manager for 34 OS and language package managers (`scoop`, `winget`, `choco`, `brew`, `apt`, `pacman`, `dnf`, `apk`, `zypper`, `nix`, `mise`, `flatpak`, `snap`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `uv`, `pip`, `pipx`, `cargo`, `go`, `dotnet`, `gem`, `composer`, `luarocks`, `dart`, `cabal`, `opam`, `nimble`, `cpanm`, `vcpkg`, `github`).
 
 ## AI Agent Quick Contract
 - Always inspect before mutating: `blazy --json doctor`, `blazy --json plan install <target>`, `blazy --json sync --dry-run`.

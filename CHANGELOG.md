@@ -2,6 +2,12 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.4.0] - 2026-12-01
+
+### Added
+- **4,208-Tool Embedded & Syncable Catalog (`catalog.json`):** Expanded the catalog to 4,208 verified tools (including 38 curated multi-OS mappings + full Scoop `main` & `extras` coverage), embedded into `blazy` and served by `blazy catalog list` and `blazy install <tool>`.
+- **34 Total Package Managers (+6 Language Managers):** Added `pipx` (Python CLI), `cabal` (Haskell), `opam` (OCaml), `nimble` (Nim), `cpanm` (Perl), and `vcpkg` (C/C++).
+
 ## [0.3.5] - 2026-12-01
 
 ### Added
