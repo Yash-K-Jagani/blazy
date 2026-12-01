@@ -60,6 +60,19 @@ async fn main() -> ExitCode {
             } else {
                 print_doctor_human(&statuses, &config_warnings);
                 has_shadowing = print_doctor_summary();
+                if !config.custom_providers.is_empty() {
+                    println!("\nCustom Providers (config.toml):");
+                    for cp in &config.custom_providers {
+                        let exe = cp.executable.as_deref().unwrap_or(&cp.name);
+                        let found = providers::exec::find_executable(&[exe]).is_some();
+                        println!(
+                            "  - {} ({}): {}",
+                            cp.name,
+                            exe,
+                            if found { "available" } else { "not on PATH" }
+                        );
+                    }
+                }
             }
             if check && (!any_available || has_shadowing) {
                 ExitCode::FAILURE
@@ -105,14 +118,17 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Init { file, force } => {
+        Commands::Init { file, force, preset } => {
             let path = std::path::Path::new(&file);
             if path.exists() && !force {
                 let msg = format!("manifest '{}' already exists (pass --force to overwrite)", path.display());
                 emit_error(cli.json, "MANIFEST_EXISTS", &msg, None);
                 return ExitCode::FAILURE;
             }
-            let starter = Manifest::starter();
+            let starter = match preset {
+                Some(p) => Manifest::for_preset(p),
+                None => Manifest::starter(),
+            };
             match starter.save(path) {
                 Ok(()) => {
                     if cli.json {
@@ -128,7 +144,7 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Commands::Export { file, r#in, force, pin } => {
+        Commands::Export { file, r#in, force, pin, portable } => {
             let path = std::path::Path::new(&file);
             if path.exists() && !force {
                 let msg = format!("manifest '{}' already exists (pass --force to overwrite)", path.display());
@@ -137,7 +153,7 @@ async fn main() -> ExitCode {
             }
             let (installed, mut warnings) = registry.list_all(&r#in, &config).await;
             warnings.extend(config_warnings);
-            let manifest = Manifest::from_installed_with_pin(&installed, pin);
+            let manifest = Manifest::from_installed_opts(&installed, pin, portable);
             match manifest.save(path) {
                 Ok(()) => {
                     if cli.json {

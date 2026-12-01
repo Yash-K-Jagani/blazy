@@ -2,6 +2,18 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.3.5] - 2026-12-01
+
+### Added
+- **GitHub Action (`.github/actions/setup-blazy/action.yml`):** Composite CI action for Linux, macOS, and Windows with optional `blazy sync --locked`.
+- **Expanded Built-In Catalog (38 Tools):** Added `kubectl`, `terraform`, `helm`, `eza`, `btop`, `delta`, `hyperfine`, `tokei`, `sqlite`, `yt-dlp`, `pandoc`, and `yq`.
+- **Starter Presets (`blazy init --preset <minimal|rust|python|web|devops>`):** One-command tailored `blazy.toml` generation.
+- **Cross-OS Migration (`blazy export --portable`):** Maps installed catalog tools to canonical cross-OS names in `tools` for machine-to-machine migration.
+- **Custom Providers in `config.toml`:** Added `[[custom_providers]]` schema (`name`, `executable`, `install`, `uninstall`, `update`) with `blazy doctor` PATH status reporting.
+
+### Fixed
+- Updated `llms.txt` MCP tool count to 9 (`inspect_package` included).
+
 ## [0.3.4] - 2026-12-01
 
 ### Changed

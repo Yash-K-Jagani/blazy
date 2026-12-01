@@ -157,6 +157,10 @@ pub enum Commands {
         /// Overwrite an existing manifest file
         #[arg(long)]
         force: bool,
+
+        /// Starter preset template (minimal, rust, python, web, devops)
+        #[arg(long, value_enum)]
+        preset: Option<InitPreset>,
     },
 
     /// Export currently installed packages into a blazy.toml manifest
@@ -176,6 +180,10 @@ pub enum Commands {
         /// Pin exact installed versions (e.g. `ripgrep@14.1.1`)
         #[arg(long)]
         pin: bool,
+
+        /// Map known tools to cross-OS canonical catalog names in `tools` for machine migration
+        #[arg(long)]
+        portable: bool,
     },
 
     /// Sync missing packages declared in blazy.toml
@@ -335,6 +343,15 @@ pub enum Commands {
 
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum InitPreset {
+    Minimal,
+    Rust,
+    Python,
+    Web,
+    Devops,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

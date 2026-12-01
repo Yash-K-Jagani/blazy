@@ -1,0 +1,81 @@
+name: "Setup blazy"
+description: "Install blazy and optionally sync a declarative blazy.toml environment in CI"
+branding:
+  icon: "package"
+  color: "orange"
+
+inputs:
+  version:
+    description: "blazy release tag to install (e.g. v0.3.4) or 'latest'"
+    required: false
+    default: "latest"
+  sync:
+    description: "Run `blazy sync` after installing"
+    required: false
+    default: "false"
+  manifest:
+    description: "Path to blazy.toml manifest when sync is true"
+    required: false
+    default: "blazy.toml"
+  locked:
+    description: "Pass --locked when running blazy sync"
+    required: false
+    default: "true"
+  allow-elevation:
+    description: "Pass --allow-elevation when running blazy sync"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install blazy (Unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "${{ inputs.version }}" = "latest" ]; then
+          curl -fsSL https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/install.sh | sh
+        else
+          TAG="${{ inputs.version }}"
+          OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          ARCH="$(uname -m)"
+          case "$OS" in
+            linux) TARGET="linux-x86_64" ;;
+            darwin)
+              if [ "$ARCH" = "arm64" ]; then TARGET="macos-aarch64"; else TARGET="macos-x86_64"; fi
+              ;;
+            *) echo "Unsupported OS: $OS"; exit 1 ;;
+          esac
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/Yash-K-Jagani/blazy/releases/download/${TAG}/blazy-${TARGET}.tar.gz" | tar -xz -C "$HOME/.local/bin"
+          chmod +x "$HOME/.local/bin/blazy"
+        fi
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Install blazy (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if ('${{ inputs.version }}' -eq 'latest') {
+          irm https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/install.ps1 | iex
+        } else {
+          $tag = '${{ inputs.version }}'
+          $dest = Join-Path $env:USERPROFILE '.blazy\bin'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $zip = Join-Path $env:TEMP 'blazy-windows-x86_64.zip'
+          Invoke-WebRequest "https://github.com/Yash-K-Jagani/blazy/releases/download/$tag/blazy-windows-x86_64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          Remove-Item $zip -Force
+          Add-Content -Path $env:GITHUB_PATH -Value $dest
+        }
+
+    - name: Sync blazy.toml
+      if: inputs.sync == 'true'
+      shell: bash
+      run: |
+        ARGS=("sync" "--file" "${{ inputs.manifest }}" "--yes")
+        if [ "${{ inputs.locked }}" = "true" ]; then ARGS+=("--locked"); fi
+        if [ "${{ inputs.allow-elevation }}" = "true" ]; then ARGS+=("--allow-elevation"); fi
+        blazy "${ARGS[@]}"

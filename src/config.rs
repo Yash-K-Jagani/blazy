@@ -3,6 +3,24 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomProviderConfig {
+    /// Short provider identifier (e.g. `company-cli`).
+    pub name: String,
+    /// Executable binary to check on PATH (defaults to `name` when omitted).
+    #[serde(default)]
+    pub executable: Option<String>,
+    /// Install command template with `{pkg}` placeholder.
+    #[serde(default)]
+    pub install: Option<String>,
+    /// Uninstall command template with `{pkg}` placeholder.
+    #[serde(default)]
+    pub uninstall: Option<String>,
+    /// Update command template with `{pkg}` placeholder.
+    #[serde(default)]
+    pub update: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BlazyConfig {
@@ -18,6 +36,9 @@ pub struct BlazyConfig {
     pub provider_timeouts: BTreeMap<ProviderId, u64>,
     /// Timeout in seconds for install/remove/update subprocesses.
     pub action_timeout_secs: u64,
+    /// User-defined custom provider entries in `config.toml`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_providers: Vec<CustomProviderConfig>,
 }
 
 impl Default for BlazyConfig {
@@ -57,6 +78,7 @@ impl Default for BlazyConfig {
             query_timeout_secs: 25,
             provider_timeouts: BTreeMap::from([(ProviderId::Gem, 90)]),
             action_timeout_secs: 300,
+            custom_providers: Vec::new(),
         }
     }
 }
@@ -152,5 +174,19 @@ mod tests {
             vec![ProviderId::Uv, ProviderId::Scoop, ProviderId::Bun]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_custom_providers_from_toml() {
+        let raw = r#"
+[[custom_providers]]
+name = "company-cli"
+executable = "company"
+install = "company pkg install {pkg}"
+"#;
+        let cfg: BlazyConfig = toml::from_str(raw).unwrap();
+        assert_eq!(cfg.custom_providers.len(), 1);
+        assert_eq!(cfg.custom_providers[0].name, "company-cli");
+        assert_eq!(cfg.custom_providers[0].executable.as_deref(), Some("company"));
     }
 }

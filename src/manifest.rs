@@ -37,8 +37,20 @@ impl Manifest {
     }
 
     pub fn from_installed_with_pin(installed: &[InstalledPackage], pin: bool) -> Self {
+        Self::from_installed_opts(installed, pin, false)
+    }
+
+    pub fn from_installed_opts(installed: &[InstalledPackage], pin: bool, portable: bool) -> Self {
+        let mut tools: Vec<String> = Vec::new();
         let mut packages: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for pkg in installed {
+            if portable {
+                if let Some(entry) = catalog::lookup(&pkg.name).or_else(|| catalog::lookup(&pkg.id))
+                {
+                    tools.push(entry.canonical.to_string());
+                    continue;
+                }
+            }
             let entry = if pin {
                 match &pkg.version {
                     Some(v) if !v.trim().is_empty() => format!("{}@{v}", pkg.id),
@@ -52,13 +64,29 @@ impl Manifest {
                 .or_default()
                 .push(entry);
         }
+        tools.sort();
+        tools.dedup();
         for list in packages.values_mut() {
             list.sort();
             list.dedup();
         }
+        Self { tools, packages }
+    }
+
+    pub fn for_preset(preset: crate::cli::InitPreset) -> Self {
+        use crate::cli::InitPreset;
+        let tools = match preset {
+            InitPreset::Minimal => vec!["ripgrep", "fd", "jq"],
+            InitPreset::Rust => vec!["rust", "just", "ripgrep", "fd", "bat", "hyperfine", "tokei"],
+            InitPreset::Python => vec!["python", "uv", "ruff", "ripgrep", "jq"],
+            InitPreset::Web => vec!["nodejs", "pnpm", "bun", "typescript", "ripgrep", "jq"],
+            InitPreset::Devops => {
+                vec!["docker", "kubectl", "terraform", "helm", "gh", "jq", "yq", "lazygit"]
+            }
+        };
         Self {
-            tools: Vec::new(),
-            packages,
+            tools: tools.into_iter().map(ToString::to_string).collect(),
+            packages: BTreeMap::new(),
         }
     }
 
@@ -176,5 +204,22 @@ uv = ["ruff"]
         let m = Manifest::from_installed_with_pin(&installed, true);
         assert_eq!(m.packages.get("uv").unwrap(), &vec!["ruff@0.9.0".to_string()]);
         assert_eq!(m.packages.get("scoop").unwrap(), &vec!["git".to_string()]);
+    }
+
+    #[test]
+    fn builds_portable_manifest_and_presets() {
+        let installed = vec![InstalledPackage {
+            provider: ProviderId::Winget,
+            id: "BurntSushi.ripgrep.MSVC".to_string(),
+            name: "ripgrep".to_string(),
+            version: Some("14.1.1".to_string()),
+        }];
+        let portable = Manifest::from_installed_opts(&installed, false, true);
+        assert_eq!(portable.tools, vec!["ripgrep".to_string()]);
+        assert!(portable.packages.is_empty());
+
+        let rust_preset = Manifest::for_preset(crate::cli::InitPreset::Rust);
+        assert!(rust_preset.tools.contains(&"rust".to_string()));
+        assert!(rust_preset.tools.contains(&"just".to_string()));
     }
 }
