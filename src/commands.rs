@@ -93,6 +93,7 @@ pub async fn run_update_all(
         }
     } else {
         // Execute independent provider updates concurrently for speed
+        let mut spinner = Some(crate::output::Spinner::start(!json && !ndjson, "Updating providers concurrently"));
         let mut set = tokio::task::JoinSet::new();
         for plan in plans {
             let cfg = config.clone();
@@ -100,6 +101,9 @@ pub async fn run_update_all(
             set.spawn(async move { reg.execute_plan(plan, &cfg, allow_elevation).await });
         }
         while let Some(joined) = set.join_next().await {
+            if let Some(s) = spinner.take() {
+                s.finish().await;
+            }
             match joined {
                 Ok(Ok(res)) => {
                     if !res.success {
@@ -338,7 +342,7 @@ pub fn print_doctor_summary() -> bool {
     }
     if !shadowed_cmds.is_empty() {
         println!(
-            "Shadowing detected on PATH for: {} (run `blazy which <cmd>` for details)",
+            "Shadowing detected on PATH for: {} (run `blazy which <cmd>` and move your preferred bin directory earlier in PATH)",
             shadowed_cmds.join(", ")
         );
         return true;
@@ -352,16 +356,25 @@ pub fn emit_error(json: bool, code: &str, message: &str, remediation: Option<Str
     } else {
         eprintln!("error [{code}]: {message}");
         if let Some(rem) = remediation {
-            eprintln!("hint: {rem}");
+            eprintln!("fix:   {rem}");
         }
     }
 }
 
 pub fn suggest_remediation(err: &str) -> Option<String> {
-    if err.contains("elevation") {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("elevation") {
         Some("Re-run with `--allow-elevation` or use a user-space provider like `scoop`.".to_string())
-    } else if err.contains("not installed") || err.contains("not found") {
-        Some("Run `blazy doctor` to see which package managers are available.".to_string())
+    } else if lower.contains("timed out") {
+        Some("Retry with `--timeout 60` (or narrow with `--in <provider>`).".to_string())
+    } else if lower.contains("denied by") {
+        Some("Remove the provider from `denied_providers` in `~/.config/blazy/config.toml`.".to_string())
+    } else if lower.contains("unknown provider") {
+        Some("Run `blazy doctor` to list all 34 supported providers, or configure `[[custom_providers]]` in `config.toml`.".to_string())
+    } else if lower.contains("not installed") || lower.contains("not found") {
+        Some("Run `blazy doctor` to check available managers, `blazy bootstrap <manager>` to install one, or `blazy search <pkg>`.".to_string())
+    } else if lower.contains("already exists") {
+        Some("Pass `--force` to overwrite or specify a different `--file <path>`.".to_string())
     } else {
         None
     }

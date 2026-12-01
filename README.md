@@ -179,7 +179,15 @@ See [BENCHMARKS.md](BENCHMARKS.md) for full results, methodology, and reproducti
 
 ---
 
+## Stability & Semantic Versioning (`v1.0.0`)
+
+`blazy` follows [Semantic Versioning](https://semver.org/). Starting with `v1.0.0`, the CLI subcommands, global flags, `--json` `schema_version: "1.0"` envelope, and exit codes are **frozen** across all `1.x` releases.
+
+---
+
 ## Documentation
+- [docs/quickstart.md](docs/quickstart.md) — **5-Minute Quickstart**
+- [docs/architecture.md](docs/architecture.md) — **How `blazy` Thinks** (routing layer diagrams)
 - [BENCHMARKS.md](BENCHMARKS.md) — release binary benchmarks & methodology
 - [docs/commands.md](docs/commands.md) — full command reference & `provider_priority` behavior
 - [docs/mcp.md](docs/mcp.md) — MCP server tools and safety defaults

@@ -52,13 +52,18 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Commands::Doctor { check } => {
+            let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Probing 34 package managers");
             let statuses = registry.detect_all().await;
+            spinner.finish().await;
             let any_available = statuses.iter().any(|s| s.available);
             let mut has_shadowing = false;
             if cli.json {
                 print_json_ok(statuses, config_warnings);
             } else {
                 print_doctor_human(&statuses, &config_warnings);
+                if !any_available {
+                    println!("\nFix: No package managers found. Run `blazy bootstrap scoop` (Windows) or `blazy bootstrap brew` (macOS/Linux).");
+                }
                 has_shadowing = print_doctor_summary();
                 if !config.custom_providers.is_empty() {
                     println!("\nCustom Providers (config.toml):");
@@ -81,7 +86,9 @@ async fn main() -> ExitCode {
             }
         }
         Commands::Search { query, r#in, limit, all } => {
+            let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Searching providers");
             let (raw_candidates, mut warnings) = registry.search_all(&query, &r#in, &config).await;
+            spinner.finish().await;
             let mut candidates = if all {
                 raw_candidates
             } else {
@@ -103,7 +110,9 @@ async fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Commands::List { r#in, filter } => {
+            let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Listing installed packages");
             let (mut packages, mut warnings) = registry.list_all(&r#in, &config).await;
+            spinner.finish().await;
             if let Some(pat) = filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 packages.retain(|p| {
                     providers::contains_ascii_ci(&p.name, pat)
@@ -757,7 +766,9 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
             }
         }
         Commands::Outdated { r#in, filter } => {
+            let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Checking for outdated packages");
             let (mut outdated, mut warnings) = registry.outdated_all(&r#in, &config).await;
+            spinner.finish().await;
             if let Some(pat) = filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 outdated.retain(|p| {
                     providers::contains_ascii_ci(&p.name, pat)

@@ -123,13 +123,17 @@ fn build_path_index() -> HashMap<String, Vec<String>> {
             if !is_file {
                 continue;
             }
-            let path = entry.path();
-            let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+            let fname_os = entry.file_name();
+            let Some(fname) = fname_os.to_str() else {
                 continue;
             };
-            let full = path.to_string_lossy().into_owned();
+            let fname_l = fname.to_ascii_lowercase();
+            if cfg!(windows) && !pathext.iter().any(|ext| fname_l.ends_with(ext)) {
+                continue;
+            }
+            let full = entry.path().to_string_lossy().into_owned();
             if seen_paths.insert(full.to_ascii_lowercase()) {
-                dir_files.push((fname.to_ascii_lowercase(), full));
+                dir_files.push((fname_l, full));
             }
         }
         if cfg!(windows) {

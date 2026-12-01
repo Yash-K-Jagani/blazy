@@ -44,7 +44,11 @@ pub trait Provider: Send + Sync {
         first_non_empty_line(stdout)
     }
     fn detect_fast(&self) -> ProviderStatus {
-        let exe = find_executable(self.bin_candidates());
+        let exe = if is_os_relevant(self.id()) {
+            find_executable(self.bin_candidates())
+        } else {
+            None
+        };
         ProviderStatus {
             id: self.id(),
             display_name: self.display_name().to_string(),
@@ -57,7 +61,11 @@ pub trait Provider: Send + Sync {
         }
     }
     async fn detect(&self) -> ProviderStatus {
-        let exe = find_executable(self.bin_candidates());
+        let exe = if is_os_relevant(self.id()) {
+            find_executable(self.bin_candidates())
+        } else {
+            None
+        };
         let mut notes = Vec::new();
         let version = if let Some(ref bin) = exe {
             let arg = self.version_arg();
@@ -139,6 +147,24 @@ pub fn filter_plausible_candidates(
             c.exact_match || contains_ascii_ci(&c.id, q) || contains_ascii_ci(&c.name, q)
         })
         .collect()
+}
+
+fn is_os_relevant(id: ProviderId) -> bool {
+    if cfg!(windows) {
+        !matches!(
+            id,
+            ProviderId::Brew
+                | ProviderId::Apt
+                | ProviderId::Pacman
+                | ProviderId::Dnf
+                | ProviderId::Apk
+                | ProviderId::Zypper
+                | ProviderId::Snap
+                | ProviderId::Flatpak
+        )
+    } else {
+        !matches!(id, ProviderId::Scoop | ProviderId::Winget | ProviderId::Choco)
+    }
 }
 
 fn cmp_ascii_ci(a: &str, b: &str) -> std::cmp::Ordering {

@@ -2,6 +2,18 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [1.0.0] - 2026-12-01
+
+### Stability
+- **CLI & JSON Freeze (`v1.0.0`):** Committed to Semantic Versioning across `1.x` for all CLI subcommands, global flags, `--json` `schema_version: "1.0"` envelopes, and exit codes.
+
+### Added
+- **5-Minute Quickstart & Visual Architecture Guide:** Added `docs/quickstart.md` and `docs/architecture.md` (with Mermaid routing-layer diagram).
+- **TTY Progress Spinner & Actionable Error Hints:** Added non-intrusive `stderr` spinner for interactive `doctor`, `search`, `list`, `outdated`, and `update *`, plus `fix:` remediation hints for timeouts, elevation, policy denials, missing managers, and conflicts.
+
+### Changed
+- **Faster `PATH` & OS Detection:** Filtered `build_path_index()` on Windows by `PATHEXT` before allocating paths and skipped non-native OS managers in `detect_fast()` / `detect()`.
+
 ## [0.4.2] - 2026-12-01
 
 ### Fixed

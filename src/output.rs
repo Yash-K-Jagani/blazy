@@ -29,6 +29,52 @@ pub fn stdin_is_tty() -> bool {
     std::io::stdin().is_terminal()
 }
 
+pub struct Spinner {
+    done: std::sync::Arc<AtomicBool>,
+    handle: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Spinner {
+    pub fn start(enabled: bool, message: &'static str) -> Self {
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        if !enabled || is_quiet() || !std::io::stderr().is_terminal() {
+            return Self { done, handle: None };
+        }
+        let flag = std::sync::Arc::clone(&done);
+        let handle = tokio::spawn(async move {
+            use std::io::Write;
+            const FRAMES: [&str; 4] = ["-", "\\", "|", "/"];
+            let mut idx = 0usize;
+            while !flag.load(Ordering::Relaxed) {
+                let frame = FRAMES[idx % FRAMES.len()];
+                eprint!("\r{frame} {message}...");
+                let _ = std::io::stderr().flush();
+                idx += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            }
+            eprint!("\r{}\r", " ".repeat(message.len() + 8));
+            let _ = std::io::stderr().flush();
+        });
+        Self {
+            done,
+            handle: Some(handle),
+        }
+    }
+
+    pub async fn finish(mut self) {
+        self.done.store(true, Ordering::Relaxed);
+        if let Some(h) = self.handle.take() {
+            let _ = h.await;
+        }
+    }
+}
+
+impl Drop for Spinner {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Relaxed);
+    }
+}
+
 pub fn print_json_ok<T: Serialize>(data: T, warnings: Vec<String>) {
     let env = ApiEnvelope::success(data, warnings);
     println!(
