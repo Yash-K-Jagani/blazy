@@ -130,6 +130,16 @@ pub fn filter_plausible_candidates(
         .collect()
 }
 
+fn cmp_ascii_ci(a: &str, b: &str) -> std::cmp::Ordering {
+    for (ba, bb) in a.bytes().zip(b.bytes()) {
+        let ord = ba.to_ascii_lowercase().cmp(&bb.to_ascii_lowercase());
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
 #[derive(Clone)]
 pub struct ProviderRegistry {
     providers: Arc<Vec<Arc<dyn Provider>>>,
@@ -176,15 +186,30 @@ impl ProviderRegistry {
     }
 
     pub fn detect_fast_all(&self) -> Vec<ProviderStatus> {
-        let mut statuses: Vec<ProviderStatus> =
-            self.providers.iter().map(|p| p.detect_fast()).collect();
-        statuses.sort_by_key(|s| {
-            ProviderId::ALL
-                .iter()
-                .position(|id| *id == s.id)
-                .unwrap_or(usize::MAX)
-        });
-        statuses
+        // `self.providers` is already registered in `ProviderId::ALL` order.
+        self.providers.iter().map(|p| p.detect_fast()).collect()
+    }
+
+    fn eligible_providers(
+        &self,
+        filter: &[ProviderId],
+        config: &BlazyConfig,
+        require: impl Fn(&ProviderStatus) -> bool,
+    ) -> (Vec<ProviderStatus>, Vec<(Arc<dyn Provider>, u64)>) {
+        let statuses = self.detect_fast_all();
+        let mut selected = Vec::new();
+        for status in &statuses {
+            if !status.available || config.is_denied(status.id) || !require(status) {
+                continue;
+            }
+            if !filter.is_empty() && !filter.contains(&status.id) {
+                continue;
+            }
+            if let Some(provider) = self.get(status.id) {
+                selected.push((provider, config.timeout_for(status.id)));
+            }
+        }
+        (statuses, selected)
     }
 
     pub async fn detect_all(&self) -> Vec<ProviderStatus> {
@@ -215,28 +240,14 @@ impl ProviderRegistry {
         filter: &[ProviderId],
         config: &BlazyConfig,
     ) -> (Vec<PackageCandidate>, Vec<String>) {
-        let statuses = self.detect_fast_all();
+        let (statuses, selected) =
+            self.eligible_providers(filter, config, |s| s.capabilities.supports_search);
         let mut set = JoinSet::new();
         let mut warnings = Vec::new();
 
-        for status in &statuses {
-            if !status.available {
-                continue;
-            }
-            if config.is_denied(status.id) {
-                continue;
-            }
-            if !filter.is_empty() && !filter.contains(&status.id) {
-                continue;
-            }
-            if !status.capabilities.supports_search {
-                continue;
-            }
-            if let Some(provider) = self.get(status.id) {
-                let q = query.to_string();
-                let timeout = config.timeout_for(status.id);
-                set.spawn(async move { (provider.id(), provider.search(&q, timeout).await) });
-            }
+        for (provider, timeout) in selected {
+            let q = query.to_string();
+            set.spawn(async move { (provider.id(), provider.search(&q, timeout).await) });
         }
 
         let mut candidates = Vec::new();
@@ -290,21 +301,13 @@ impl ProviderRegistry {
         filter: &[ProviderId],
         config: &BlazyConfig,
     ) -> (Vec<InstalledPackage>, Vec<String>) {
-        let statuses = self.detect_fast_all();
+        let (_, selected) =
+            self.eligible_providers(filter, config, |s| s.capabilities.supports_list);
         let mut set = JoinSet::new();
         let mut warnings = Vec::new();
 
-        for status in &statuses {
-            if !status.available || config.is_denied(status.id) {
-                continue;
-            }
-            if !filter.is_empty() && !filter.contains(&status.id) {
-                continue;
-            }
-            if let Some(provider) = self.get(status.id) {
-                let timeout = config.timeout_for(status.id);
-                set.spawn(async move { (provider.id(), provider.list(timeout).await) });
-            }
+        for (provider, timeout) in selected {
+            set.spawn(async move { (provider.id(), provider.list(timeout).await) });
         }
 
         let mut packages = Vec::new();
@@ -320,7 +323,7 @@ impl ProviderRegistry {
             a.provider
                 .as_str()
                 .cmp(b.provider.as_str())
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| cmp_ascii_ci(&a.name, &b.name))
         });
 
         (packages, warnings)
@@ -331,21 +334,13 @@ impl ProviderRegistry {
         filter: &[ProviderId],
         config: &BlazyConfig,
     ) -> (Vec<OutdatedPackage>, Vec<String>) {
-        let statuses = self.detect_fast_all();
+        let (_, selected) =
+            self.eligible_providers(filter, config, |s| s.capabilities.supports_list);
         let mut set = JoinSet::new();
         let mut warnings = Vec::new();
 
-        for status in statuses {
-            if !status.available || config.is_denied(status.id) || !status.capabilities.supports_list {
-                continue;
-            }
-            if !filter.is_empty() && !filter.contains(&status.id) {
-                continue;
-            }
-            if let Some(provider) = self.get(status.id) {
-                let timeout = config.timeout_for(status.id);
-                set.spawn(async move { (provider.id(), provider.outdated(timeout).await) });
-            }
+        for (provider, timeout) in selected {
+            set.spawn(async move { (provider.id(), provider.outdated(timeout).await) });
         }
 
         let mut outdated = Vec::new();
@@ -361,7 +356,7 @@ impl ProviderRegistry {
             a.provider
                 .as_str()
                 .cmp(b.provider.as_str())
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                .then_with(|| cmp_ascii_ci(&a.name, &b.name))
         });
 
         (outdated, warnings)

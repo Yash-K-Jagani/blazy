@@ -37,7 +37,10 @@ async fn main() -> ExitCode {
     let cli = Cli::parse_from(normalized);
     set_no_color(cli.no_color);
     set_quiet(cli.quiet);
-    let (config, config_warnings) = BlazyConfig::load();
+    let (mut config, config_warnings) = BlazyConfig::load();
+    if let Some(secs) = cli.timeout {
+        config.query_timeout_secs = secs.max(1);
+    }
     let registry = ProviderRegistry::new();
 
     match cli.command {
@@ -86,8 +89,17 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::List { r#in } => {
-            let (packages, mut warnings) = registry.list_all(&r#in, &config).await;
+        Commands::List { r#in, filter } => {
+            let (mut packages, mut warnings) = registry.list_all(&r#in, &config).await;
+            if let Some(pat) = filter.as_deref() {
+                let q = pat.trim().to_ascii_lowercase();
+                if !q.is_empty() {
+                    packages.retain(|p| {
+                        p.name.to_ascii_lowercase().contains(&q)
+                            || p.id.to_ascii_lowercase().contains(&q)
+                    });
+                }
+            }
             warnings.extend(config_warnings);
             if cli.json {
                 print_json_ok(packages, warnings);
@@ -897,13 +909,21 @@ fn normalize_provider_shorthand(args: Vec<String>) -> Vec<String> {
     use crate::model::ProviderId;
     use std::str::FromStr;
 
-    let Some(first_pos_idx) = args
-        .iter()
-        .enumerate()
-        .skip(1)
-        .find(|(_, a)| !a.starts_with('-'))
-        .map(|(i, _)| i)
-    else {
+    let mut first_pos_idx = None;
+    let mut i = 1;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "--timeout" {
+            i += 2;
+            continue;
+        }
+        if !a.starts_with('-') {
+            first_pos_idx = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    let Some(first_pos_idx) = first_pos_idx else {
         return args;
     };
 
@@ -920,7 +940,7 @@ fn normalize_provider_shorthand(args: Vec<String>) -> Vec<String> {
     out.extend_from_slice(&args[first_pos_idx + 1..]);
 
     match subcmd.as_str() {
-        "install" | "add" | "i" | "uninstall" | "remove" | "rm" | "update" | "plan" => {
+        "install" | "add" | "i" | "uninstall" | "remove" | "rm" | "update" | "upgrade" | "plan" => {
             out.push("--provider".to_string());
             out.push(provider.as_str().to_string());
         }

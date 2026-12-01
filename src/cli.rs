@@ -32,6 +32,10 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub allow_elevation: bool,
 
+    /// Override default query timeout in seconds for provider subprocesses
+    #[arg(long, global = true, value_name = "SECS")]
+    pub timeout: Option<u64>,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -134,6 +138,10 @@ pub enum Commands {
         /// Restrict listing to specific comma-separated providers
         #[arg(long, value_delimiter = ',')]
         r#in: Vec<ProviderId>,
+
+        /// Filter installed packages by case-insensitive substring (name or id)
+        #[arg(long, short = 'f')]
+        filter: Option<String>,
     },
 
     /// Create a starter blazy.toml manifest in the current directory
