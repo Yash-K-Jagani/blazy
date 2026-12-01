@@ -1,6 +1,6 @@
 [package]
 name = "blazy"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 description = "Unified, AI-safe meta-package manager for 34 OS and language package managers"
 license = "MIT"

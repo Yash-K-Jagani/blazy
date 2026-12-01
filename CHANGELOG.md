@@ -2,6 +2,11 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.4.2] - 2026-12-01
+
+### Fixed
+- **GitHub Release Workflow (`.github/workflows/release.yml`):** Removed invalid `secrets.*` reference in step `if:` condition so multi-platform GitHub Releases build and publish properly.
+
 ## [0.4.1] - 2026-12-01
 
 ### Fixed

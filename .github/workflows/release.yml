@@ -67,11 +67,14 @@ jobs:
           files: dist/*
           generate_release_notes: true
       - name: Sync Scoop and Homebrew manifests (when RELEASE_PUSH_TOKEN is set)
-        if: ${{ secrets.RELEASE_PUSH_TOKEN != '' }}
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN }}
           VERSION: ${{ github.ref_name }}
         run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "RELEASE_PUSH_TOKEN not set; skipping Scoop/Homebrew tap sync."
+            exit 0
+          fi
           VER="${VERSION#v}"
           WIN_SHA=$(grep 'blazy-windows-x86_64.zip' dist/SHA256SUMS.txt | awk '{print $1}')
           LIN_SHA=$(grep 'blazy-linux-x86_64.tar.gz' dist/SHA256SUMS.txt | awk '{print $1}')
