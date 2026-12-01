@@ -95,16 +95,29 @@ pub trait Provider: Send + Sync {
     fn plan(&self, action: ActionKind, target: &PackageTarget) -> Result<ExecutionPlan, String>;
 }
 
+pub fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let n = needle.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    h.len() >= n.len() && h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
+fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
+    let p = prefix.as_bytes();
+    let h = haystack.as_bytes();
+    h.len() >= p.len() && h[..p.len()].eq_ignore_ascii_case(p)
+}
+
 pub fn score_match(id: &str, name: &str, query: &str, base: u32) -> (bool, u32) {
-    let q = query.trim().to_ascii_lowercase();
-    let id_l = id.to_ascii_lowercase();
-    let name_l = name.to_ascii_lowercase();
-    let exact = id_l == q || name_l == q;
+    let q = query.trim();
+    let exact = id.eq_ignore_ascii_case(q) || name.eq_ignore_ascii_case(q);
     let bonus = if exact {
         100
-    } else if id_l.starts_with(&q) || name_l.starts_with(&q) {
+    } else if starts_with_ascii_ci(id, q) || starts_with_ascii_ci(name, q) {
         40
-    } else if id_l.contains(&q) || name_l.contains(&q) {
+    } else if contains_ascii_ci(id, q) || contains_ascii_ci(name, q) {
         15
     } else {
         0
@@ -116,16 +129,14 @@ pub fn filter_plausible_candidates(
     candidates: Vec<PackageCandidate>,
     query: &str,
 ) -> Vec<PackageCandidate> {
-    let q = query.trim().to_ascii_lowercase();
+    let q = query.trim();
     if q.is_empty() {
         return candidates;
     }
     candidates
         .into_iter()
         .filter(|c| {
-            c.exact_match
-                || c.id.to_ascii_lowercase().contains(&q)
-                || c.name.to_ascii_lowercase().contains(&q)
+            c.exact_match || contains_ascii_ci(&c.id, q) || contains_ascii_ci(&c.name, q)
         })
         .collect()
 }

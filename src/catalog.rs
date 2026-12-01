@@ -450,28 +450,54 @@ pub static CATALOG: &[CatalogEntry] = &[
     },
 ];
 
-pub fn lookup_dynamic(query: &str) -> Option<DynamicCatalogEntry> {
-    let q = query.trim().to_ascii_lowercase();
-    if let Some(hit) = user_catalog().iter().find(|entry| {
-        entry.canonical.eq_ignore_ascii_case(&q)
-            || entry.aliases.iter().any(|a| a.eq_ignore_ascii_case(&q))
-    }) {
-        return Some(hit.clone());
-    }
-    lookup(&q).map(|e| DynamicCatalogEntry {
-        canonical: e.canonical.to_string(),
-        aliases: e.aliases.iter().map(|s| (*s).to_string()).collect(),
-        binary: e.binary.to_string(),
-        summary: e.summary.to_string(),
-        mappings: e
-            .mappings
-            .iter()
-            .map(|m| DynamicCatalogMapping {
-                provider: m.provider,
-                package_id: m.package_id.to_string(),
-            })
-            .collect(),
+static ALL_DYNAMIC_CATALOG: OnceLock<(Vec<DynamicCatalogEntry>, HashMap<String, usize>)> = OnceLock::new();
+
+fn all_dynamic_catalog() -> &'static (Vec<DynamicCatalogEntry>, HashMap<String, usize>) {
+    ALL_DYNAMIC_CATALOG.get_or_init(|| {
+        let user = user_catalog();
+        let mut entries = Vec::with_capacity(user.len() + CATALOG.len());
+        let mut index = HashMap::with_capacity((user.len() + CATALOG.len()) * 2);
+
+        // User catalog entries take precedence over built-in entries.
+        for entry in user {
+            let idx = entries.len();
+            index.entry(entry.canonical.to_ascii_lowercase()).or_insert(idx);
+            for alias in &entry.aliases {
+                index.entry(alias.to_ascii_lowercase()).or_insert(idx);
+            }
+            entries.push(entry.clone());
+        }
+
+        for e in CATALOG {
+            let idx = entries.len();
+            index.entry(e.canonical.to_ascii_lowercase()).or_insert(idx);
+            for alias in e.aliases {
+                index.entry(alias.to_ascii_lowercase()).or_insert(idx);
+            }
+            entries.push(DynamicCatalogEntry {
+                canonical: e.canonical.to_string(),
+                aliases: e.aliases.iter().map(|s| (*s).to_string()).collect(),
+                binary: e.binary.to_string(),
+                summary: e.summary.to_string(),
+                mappings: e
+                    .mappings
+                    .iter()
+                    .map(|m| DynamicCatalogMapping {
+                        provider: m.provider,
+                        package_id: m.package_id.to_string(),
+                    })
+                    .collect(),
+            });
+        }
+
+        (entries, index)
     })
+}
+
+pub fn lookup_dynamic(query: &str) -> Option<&'static DynamicCatalogEntry> {
+    let q = query.trim().to_ascii_lowercase();
+    let (entries, index) = all_dynamic_catalog();
+    index.get(&q).map(|&idx| &entries[idx])
 }
 
 static CATALOG_INDEX: OnceLock<HashMap<&'static str, &'static CatalogEntry>> = OnceLock::new();

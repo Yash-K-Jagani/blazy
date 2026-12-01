@@ -91,14 +91,11 @@ async fn main() -> ExitCode {
         }
         Commands::List { r#in, filter } => {
             let (mut packages, mut warnings) = registry.list_all(&r#in, &config).await;
-            if let Some(pat) = filter.as_deref() {
-                let q = pat.trim().to_ascii_lowercase();
-                if !q.is_empty() {
-                    packages.retain(|p| {
-                        p.name.to_ascii_lowercase().contains(&q)
-                            || p.id.to_ascii_lowercase().contains(&q)
-                    });
-                }
+            if let Some(pat) = filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                packages.retain(|p| {
+                    providers::contains_ascii_ci(&p.name, pat)
+                        || providers::contains_ascii_ci(&p.id, pat)
+                });
             }
             warnings.extend(config_warnings);
             if cli.json {
@@ -720,8 +717,14 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                 .await
             }
         }
-        Commands::Outdated { r#in } => {
-            let (outdated, mut warnings) = registry.outdated_all(&r#in, &config).await;
+        Commands::Outdated { r#in, filter } => {
+            let (mut outdated, mut warnings) = registry.outdated_all(&r#in, &config).await;
+            if let Some(pat) = filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                outdated.retain(|p| {
+                    providers::contains_ascii_ci(&p.name, pat)
+                        || providers::contains_ascii_ci(&p.id, pat)
+                });
+            }
             warnings.extend(config_warnings);
             if cli.json {
                 print_json_ok(outdated, warnings);
@@ -940,7 +943,8 @@ fn normalize_provider_shorthand(args: Vec<String>) -> Vec<String> {
     out.extend_from_slice(&args[first_pos_idx + 1..]);
 
     match subcmd.as_str() {
-        "install" | "add" | "i" | "uninstall" | "remove" | "rm" | "update" | "upgrade" | "plan" => {
+        "install" | "add" | "i" | "uninstall" | "remove" | "rm" | "update" | "upgrade" | "plan"
+        | "inspect" | "info" => {
             out.push("--provider".to_string());
             out.push(provider.as_str().to_string());
         }

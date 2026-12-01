@@ -131,6 +131,10 @@ pub enum Commands {
         /// Restrict check to specific comma-separated providers
         #[arg(long, value_delimiter = ',')]
         r#in: Vec<ProviderId>,
+
+        /// Filter outdated packages by case-insensitive substring (name or id)
+        #[arg(long, short = 'f')]
+        filter: Option<String>,
     },
 
     /// List installed packages across providers
@@ -297,6 +301,7 @@ pub enum Commands {
     },
 
     /// Inspect package metadata, catalog mappings, PATH status, and safety notes before installing
+    #[command(alias = "info")]
     Inspect {
         /// Package name or target (e.g. rg, python, github:sharkdp/fd)
         target: String,
