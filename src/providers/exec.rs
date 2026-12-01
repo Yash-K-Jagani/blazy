@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
@@ -19,6 +19,75 @@ impl CommandOutput {
 }
 
 static PATH_INDEX: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+static PATH_DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
+static PATHEXT_LIST: OnceLock<Vec<String>> = OnceLock::new();
+static EXEC_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+
+fn path_dirs() -> &'static [PathBuf] {
+    PATH_DIRS.get_or_init(|| {
+        let Some(path_var) = std::env::var_os("PATH") else {
+            return Vec::new();
+        };
+        std::env::split_paths(&path_var)
+            .filter(|d| d.is_dir())
+            .collect()
+    })
+}
+
+fn pathext_list() -> &'static [String] {
+    PATHEXT_LIST.get_or_init(|| {
+        if cfg!(windows) {
+            std::env::var("PATHEXT")
+                .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD;.PS1".to_string())
+                .split(';')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_ascii_lowercase())
+                .collect()
+        } else {
+            Vec::new()
+        }
+    })
+}
+
+fn probe_executable_direct(name: &str) -> Option<String> {
+    let key = name.to_ascii_lowercase();
+    let cache = EXEC_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached) = guard.get(&key) {
+            return cached.clone();
+        }
+    }
+
+    let exts = pathext_list();
+    let mut found = None;
+    'outer: for dir in path_dirs() {
+        if cfg!(windows) {
+            for ext in exts {
+                let candidate = dir.join(format!("{key}{ext}"));
+                if candidate.is_file() {
+                    found = Some(candidate.to_string_lossy().into_owned());
+                    break 'outer;
+                }
+            }
+            let exact = dir.join(name);
+            if exact.is_file() {
+                found = Some(exact.to_string_lossy().into_owned());
+                break 'outer;
+            }
+        } else {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                found = Some(candidate.to_string_lossy().into_owned());
+                break 'outer;
+            }
+        }
+    }
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, found.clone());
+    }
+    found
+}
 
 fn build_path_index() -> HashMap<String, Vec<String>> {
     let mut index: HashMap<String, Vec<String>> = HashMap::new();
@@ -81,15 +150,22 @@ fn build_path_index() -> HashMap<String, Vec<String>> {
     index
 }
 
-/// Locate an executable on PATH using a single-pass cached PATH index.
+/// Locate an executable on PATH without scanning unrelated directories when possible.
 pub fn find_executable(names: &[&str]) -> Option<String> {
-    let index = PATH_INDEX.get_or_init(build_path_index);
-    for name in names {
-        let key = name.to_ascii_lowercase();
-        if let Some(paths) = index.get(&key) {
-            if let Some(first) = paths.first() {
-                return Some(first.clone());
+    if let Some(index) = PATH_INDEX.get() {
+        for name in names {
+            let key = name.to_ascii_lowercase();
+            if let Some(paths) = index.get(&key) {
+                if let Some(first) = paths.first() {
+                    return Some(first.clone());
+                }
             }
+        }
+        return None;
+    }
+    for name in names {
+        if let Some(path) = probe_executable_direct(name) {
+            return Some(path);
         }
     }
     None

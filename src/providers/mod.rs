@@ -207,13 +207,18 @@ impl ProviderRegistry {
         config: &BlazyConfig,
         require: impl Fn(&ProviderStatus) -> bool,
     ) -> (Vec<ProviderStatus>, Vec<(Arc<dyn Provider>, u64)>) {
-        let statuses = self.detect_fast_all();
+        let statuses: Vec<ProviderStatus> = if filter.is_empty() {
+            self.detect_fast_all()
+        } else {
+            self.providers
+                .iter()
+                .filter(|p| filter.contains(&p.id()))
+                .map(|p| p.detect_fast())
+                .collect()
+        };
         let mut selected = Vec::new();
         for status in &statuses {
             if !status.available || config.is_denied(status.id) || !require(status) {
-                continue;
-            }
-            if !filter.is_empty() && !filter.contains(&status.id) {
                 continue;
             }
             if let Some(provider) = self.get(status.id) {
@@ -379,7 +384,6 @@ impl ProviderRegistry {
         allow_elevation: bool,
         config: &BlazyConfig,
     ) -> Result<(Vec<ExecutionPlan>, Vec<String>), String> {
-        let statuses = self.detect_fast_all();
         let target = PackageTarget {
             explicit_provider: forced_provider,
             name: "*".to_string(),
@@ -390,16 +394,15 @@ impl ProviderRegistry {
             if config.is_denied(id) {
                 return Err(format!("provider '{id}' is denied by policy"));
             }
-            let status = statuses
-                .iter()
-                .find(|s| s.id == id)
-                .ok_or_else(|| format!("unknown provider '{id}'"))?;
+            let provider = self.get(id).ok_or_else(|| format!("unknown provider '{id}'"))?;
+            let status = provider.detect_fast();
             if !status.available {
                 return Err(format!("provider '{id}' is not installed or not on PATH"));
             }
-            let provider = self.get(id).ok_or_else(|| format!("provider '{id}' missing"))?;
             return Ok((vec![provider.plan(ActionKind::Update, &target)?], Vec::new()));
         }
+
+        let statuses = self.detect_fast_all();
 
         let mut plans = Vec::new();
         let mut warnings = Vec::new();
@@ -441,26 +444,24 @@ impl ProviderRegistry {
     ) -> Result<(ExecutionPlan, Vec<String>), String> {
         let target = PackageTarget::parse(raw_target)?;
         let chosen_explicit = forced_provider.or(target.explicit_provider);
-        let statuses = self.detect_fast_all();
 
         if let Some(id) = chosen_explicit {
             if config.is_denied(id) {
                 return Err(format!("provider '{id}' is denied by blazy policy"));
             }
-            let status = statuses
-                .iter()
-                .find(|s| s.id == id)
+            let provider = self
+                .get(id)
                 .ok_or_else(|| format!("unknown provider '{id}'"))?;
+            let status = provider.detect_fast();
             if !status.available {
                 return Err(format!(
                     "provider '{id}' is not installed or not on PATH"
                 ));
             }
-            let provider = self
-                .get(id)
-                .ok_or_else(|| format!("provider '{id}' not registered"))?;
             return Ok((provider.plan(action, &target)?, Vec::new()));
         }
+
+        let statuses = self.detect_fast_all();
 
         // Smart resolution when no provider was explicitly specified
         let mut warnings = Vec::new();

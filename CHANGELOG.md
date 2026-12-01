@@ -2,6 +2,17 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.3.3] - 2026-12-01
+
+### Changed
+- **Direct `PATH` Probing (`find_executable`):** Avoids full `PATH` directory enumeration unless `find_all_executables` is needed (`doctor`/`inspect`), cutting `plan install github:sharkdp/fd` from **980.66 ms** to **28.38 ms** (34.5x faster) and `list --in cargo` from **1169.75 ms** to **168.28 ms** (6.95x faster).
+- **Targeted Provider Detection:** `eligible_providers`, `plan_update_all`, and `resolve_and_plan` now probe only the requested/explicit providers instead of all 28 when `--in` or `--provider` / `provider:pkg` is specified.
+- **Zero-Clone O(1) Dynamic Catalog & Zero-Alloc Filtering:** Merged `CATALOG` and `user_catalog()` into `ALL_DYNAMIC_CATALOG`, replaced heap-allocating `.to_ascii_lowercase()`/`to_lowercase()` calls in sorting/scoring/filtering with zero-allocation ASCII comparators, and added `BENCHMARKS.md`.
+
+### Added
+- **`blazy outdated --filter` (`-f`) & `blazy list --filter` (`-f`):** Case-insensitive substring filtering across package names and IDs.
+- **Global `--timeout <SECS>` & `blazy info` alias:** Per-command query timeout override and `info` alias for `inspect`.
+
 ## [0.3.2] - 2026-11-30
 
 ### Added

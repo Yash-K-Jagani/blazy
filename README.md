@@ -164,15 +164,17 @@ blazy undo                            # Roll back last add/remove
 
 ## Benchmarks
 
-Measured on Windows 11 (`13th Gen Intel Core i5-13420H`, `15.6 GB RAM`) with `blazy v0.3.2` (`1.56 MiB` / `1,633,280` bytes release binary):
+Measured on Windows 11 (`13th Gen Intel Core i5-13420H`, `15.6 GB RAM`) with `blazy v0.3.3` (`1.56 MiB` / `1,637,888` bytes release binary):
 
 | Command | Median | Notes |
 | --- | ---: | --- |
-| `blazy --help` | **18.37 ms** | CLI startup & help |
-| `blazy --version` | **22.83 ms** | CLI startup |
-| `blazy --json env` | **24.93 ms** | Project toolchain scan |
-| `blazy --json install ripgrep --dry-run` | **1.04 s** | Zero-network catalog plan (~5.4x faster than `scoop search` at `5.59 s`) |
-| `blazy --json doctor` | **3.91 s** | Parallel probe of all 28 package managers |
+| `blazy --version` | **18.82 ms** | CLI startup |
+| `blazy --help` | **20.28 ms** | CLI startup & help |
+| `blazy --json env` | **22.88 ms** | Project toolchain scan |
+| `blazy --json plan install github:sharkdp/fd` | **28.38 ms** | Direct `PATH` probe + deterministic plan |
+| `blazy --json list --in cargo` | **168.28 ms** | Targeted `cargo` probe + installed list |
+| `blazy --json install ripgrep --dry-run` | **0.74 s** | Zero-network catalog plan (~7.2x faster than `scoop search` at `5.34 s`) |
+| `blazy --json doctor` | **3.04 s** | Parallel probe of all 28 package managers |
 
 See [BENCHMARKS.md](BENCHMARKS.md) for full results, methodology, and reproduction commands.
 
