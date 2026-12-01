@@ -133,6 +133,7 @@ impl Provider for CargoProvider {
             command: bin,
             args,
             requires_elevation: false,
+            custom_provider: None,
             reversible: true,
             notes: vec!["Compiles and installs Rust binary into ~/.cargo/bin".to_string()],
         })

@@ -198,6 +198,7 @@ impl Provider for PythonProvider {
             command: bin,
             args,
             requires_elevation: false,
+            custom_provider: None,
             reversible: true,
             notes: vec![match self.kind {
                 PythonKind::Uv => "Installs isolated Python CLI tool via `uv tool`".to_string(),

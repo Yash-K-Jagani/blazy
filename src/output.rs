@@ -195,7 +195,7 @@ pub fn print_outdated_human(packages: &[OutdatedPackage], warnings: &[String]) {
 pub fn print_plan_human(plan: &ExecutionPlan, warnings: &[String]) {
     println!("Execution Plan:");
     println!("  Action:    {}", plan.action);
-    println!("  Provider:  {}", plan.provider);
+    println!("  Provider:  {}", plan.provider_label());
     println!("  Target:    {}", plan.target);
     println!("  Command:   {}", plan.command_line());
     println!(
@@ -222,7 +222,7 @@ pub fn print_result_human(res: &ActionResult) {
     if res.success {
         println!(
             "\n[ok] {} {}:{} completed in {}ms",
-            res.plan.action, res.plan.provider, res.plan.target, res.duration_ms
+            res.plan.action, res.plan.provider_label(), res.plan.target, res.duration_ms
         );
     } else {
         eprintln!(

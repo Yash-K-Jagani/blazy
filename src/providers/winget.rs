@@ -123,6 +123,7 @@ impl Provider for WingetProvider {
             command: bin,
             args,
             requires_elevation: true,
+            custom_provider: None,
             reversible: true,
             notes: vec![
                 "winget installers may trigger UAC elevation depending on package scope".to_string(),

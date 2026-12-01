@@ -533,7 +533,7 @@ impl Provider for LangProvider {
                 vec!["tool".into(), "update".into(), "-g".into(), target.name.clone()]
             }
             (LangKind::Gem, ActionKind::Add) => {
-                let mut a = vec!["install".into(), target.name.clone()];
+                let mut a = vec!["install".into(), target.name.clone(), "--no-document".into()];
                 if let Some(ver) = &target.version {
                     a.push("-v".into());
                     a.push(ver.clone());
@@ -543,9 +543,9 @@ impl Provider for LangProvider {
             (LangKind::Gem, ActionKind::Remove) => vec!["uninstall".into(), target.name.clone(), "-x".into()],
             (LangKind::Gem, ActionKind::Update) => {
                 if target.name == "*" {
-                    vec!["update".into()]
+                    vec!["update".into(), "--no-document".into()]
                 } else {
-                    vec!["update".into(), target.name.clone()]
+                    vec!["update".into(), target.name.clone(), "--no-document".into()]
                 }
             }
             (LangKind::Composer, ActionKind::Add) => vec!["global".into(), "require".into(), target.name.clone()],
@@ -613,6 +613,7 @@ impl Provider for LangProvider {
             command: bin,
             args,
             requires_elevation: false,
+            custom_provider: None,
             reversible: true,
             notes: vec![format!("Language toolchain provider ({})", self.display_name())],
         })

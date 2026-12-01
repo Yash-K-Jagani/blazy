@@ -91,6 +91,36 @@ impl Manifest {
         }
     }
 
+    pub fn to_cyclonedx_json(installed: &[InstalledPackage]) -> serde_json::Value {
+        let components: Vec<serde_json::Value> = installed
+            .iter()
+            .map(|p| {
+                let mut obj = serde_json::json!({
+                    "type": "application",
+                    "name": p.name,
+                    "bom-ref": format!("{}:{}", p.provider.as_str(), p.id),
+                    "properties": [
+                        { "name": "blazy:provider", "value": p.provider.as_str() },
+                        { "name": "blazy:package_id", "value": p.id }
+                    ]
+                });
+                if let Some(ref v) = p.version {
+                    obj["version"] = serde_json::Value::String(v.clone());
+                }
+                obj
+            })
+            .collect();
+        serde_json::json!({
+            "bomFormat": "CycloneDX",
+            "specVersion": "1.5",
+            "version": 1,
+            "metadata": {
+                "tools": [{ "vendor": "blazy", "name": "blazy", "version": env!("CARGO_PKG_VERSION") }]
+            },
+            "components": components
+        })
+    }
+
     pub fn diff_against_installed(
         &self,
         installed: &[InstalledPackage],

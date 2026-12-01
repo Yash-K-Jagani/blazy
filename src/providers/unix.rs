@@ -589,6 +589,7 @@ impl Provider for UnixProvider {
             command,
             args,
             requires_elevation: self.kind.needs_elevation(),
+            custom_provider: None,
             reversible: true,
             notes: vec![format!("{} provider", self.display_name())],
         })

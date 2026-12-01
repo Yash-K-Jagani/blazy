@@ -1,0 +1,57 @@
+name: Catalog Sync
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sync Scoop main & extras buckets into catalog.json
+        run: |
+          git clone --depth=1 https://github.com/ScoopInstaller/Main.git /tmp/scoop-main
+          git clone --depth=1 https://github.com/ScoopInstaller/Extras.git /tmp/scoop-extras
+          python3 - <<'PY'
+          import glob, json, os
+          existing = json.load(open("catalog.json", encoding="utf-8"))
+          seen = {e["canonical"].lower(): e for e in existing}
+          for bucket, base in [("main", "/tmp/scoop-main"), ("extras", "/tmp/scoop-extras")]:
+              for path in sorted(glob.glob(f"{base}/bucket/*.json")):
+                  name = os.path.splitext(os.path.basename(path))[0]
+                  key = name.lower()
+                  if key in seen:
+                      continue
+                  try:
+                      data = json.load(open(path, encoding="utf-8"))
+                  except Exception:
+                      continue
+                  desc = data.get("description") or f"{name} (Scoop {bucket})"
+                  if isinstance(desc, list):
+                      desc = " ".join(str(x) for x in desc)
+                  seen[key] = {
+                      "canonical": name,
+                      "aliases": [],
+                      "binary": name,
+                      "summary": str(desc)[:160],
+                      "mappings": [{"provider": "scoop", "package_id": name}],
+                  }
+          out = sorted(seen.values(), key=lambda x: x["canonical"].lower())
+          with open("catalog.json", "w", encoding="utf-8") as f:
+              json.dump(out, f, separators=(",", ":"), ensure_ascii=False)
+          print(f"Synced {len(out)} catalog entries")
+          PY
+      - name: Commit updated catalog.json if changed
+        run: |
+          if ! git diff --quiet catalog.json; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add catalog.json
+            git commit -m "chore(catalog): automated weekly catalog sync"
+            git push
+          fi

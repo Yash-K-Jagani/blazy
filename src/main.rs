@@ -144,8 +144,13 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Commands::Export { file, r#in, force, pin, portable } => {
-            let path = std::path::Path::new(&file);
+        Commands::Export { file, r#in, force, pin, portable, sbom } => {
+            let out_file = if sbom && file == "blazy.toml" {
+                "blazy.cdx.json".to_string()
+            } else {
+                file
+            };
+            let path = std::path::Path::new(&out_file);
             if path.exists() && !force {
                 let msg = format!("manifest '{}' already exists (pass --force to overwrite)", path.display());
                 emit_error(cli.json, "MANIFEST_EXISTS", &msg, None);
@@ -153,13 +158,31 @@ async fn main() -> ExitCode {
             }
             let (installed, mut warnings) = registry.list_all(&r#in, &config).await;
             warnings.extend(config_warnings);
+            if sbom {
+                let bom = Manifest::to_cyclonedx_json(&installed);
+                let rendered = serde_json::to_string_pretty(&bom).unwrap_or_else(|_| "{}".to_string());
+                match std::fs::write(path, rendered) {
+                    Ok(()) => {
+                        if cli.json {
+                            print_json_ok(serde_json::json!({ "file": out_file, "format": "cyclonedx-1.5", "exported_count": installed.len() }), warnings);
+                        } else {
+                            println!("Exported {} installed packages as CycloneDX SBOM to {out_file}", installed.len());
+                        }
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(err) => {
+                        emit_error(cli.json, "MANIFEST_WRITE_FAILED", &format!("failed to write SBOM {}: {err}", path.display()), None);
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             let manifest = Manifest::from_installed_opts(&installed, pin, portable);
             match manifest.save(path) {
                 Ok(()) => {
                     if cli.json {
-                        print_json_ok(serde_json::json!({ "file": file, "exported_count": installed.len() }), warnings);
+                        print_json_ok(serde_json::json!({ "file": out_file, "exported_count": installed.len() }), warnings);
                     } else {
-                        println!("Exported {} installed packages to {file}", installed.len());
+                        println!("Exported {} installed packages to {out_file}", installed.len());
                     }
                     ExitCode::SUCCESS
                 }

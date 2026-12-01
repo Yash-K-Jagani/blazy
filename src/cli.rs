@@ -184,6 +184,10 @@ pub enum Commands {
         /// Map known tools to cross-OS canonical catalog names in `tools` for machine migration
         #[arg(long)]
         portable: bool,
+
+        /// Export installed packages as a CycloneDX 1.5 SBOM JSON file
+        #[arg(long)]
+        sbom: bool,
     },
 
     /// Sync missing packages declared in blazy.toml

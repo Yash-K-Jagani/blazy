@@ -95,6 +95,7 @@ impl Provider for ScoopProvider {
             command: bin,
             args,
             requires_elevation: false,
+            custom_provider: None,
             reversible: true,
             notes: vec!["Scoop installs into user-space without admin elevation".to_string()],
         })

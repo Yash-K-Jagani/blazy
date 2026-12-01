@@ -297,6 +297,8 @@ pub struct ExecutionPlan {
     pub action: ActionKind,
     pub target: String,
     pub provider: ProviderId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_provider: Option<String>,
     pub command: String,
     pub args: Vec<String>,
     pub requires_elevation: bool,
@@ -305,6 +307,12 @@ pub struct ExecutionPlan {
 }
 
 impl ExecutionPlan {
+    pub fn provider_label(&self) -> &str {
+        self.custom_provider
+            .as_deref()
+            .unwrap_or_else(|| self.provider.as_str())
+    }
+
     pub fn command_line(&self) -> String {
         if self.args.is_empty() {
             self.command.clone()

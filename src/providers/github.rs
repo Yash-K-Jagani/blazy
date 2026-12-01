@@ -85,6 +85,7 @@ Write-Output \"Installed $($asset.name) to $dest\""
                         command: "powershell.exe".to_string(),
                         args: vec!["-NoProfile".into(), "-Command".into(), script],
                         requires_elevation: false,
+                        custom_provider: None,
                         reversible: false,
                         notes: vec![format!(
                             "Downloads release asset from https://github.com/{repo}/releases/{tag_path} into ~/.local/bin, verifies SHA256 if published (unmanaged, non-reversible)"
@@ -102,6 +103,7 @@ test -n \"$url\" && mkdir -p \"$HOME/.local/bin\" && curl -fsSL \"$url\" | tar -
                         command: "sh".to_string(),
                         args: vec!["-c".into(), script],
                         requires_elevation: false,
+                        custom_provider: None,
                         reversible: false,
                         notes: vec![format!(
                             "Downloads release tarball from https://github.com/{repo}/releases/{tag_path} into ~/.local/bin (unmanaged, non-reversible)"

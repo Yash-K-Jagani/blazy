@@ -448,6 +448,51 @@ impl ProviderRegistry {
         forced_provider: Option<ProviderId>,
         config: &BlazyConfig,
     ) -> Result<(ExecutionPlan, Vec<String>), String> {
+        if forced_provider.is_none() {
+            if let Some((prefix, pkg)) = raw_target.trim().split_once(':') {
+                if !prefix.is_empty() && !pkg.is_empty() {
+                    if let Some(cp) = config
+                        .custom_providers
+                        .iter()
+                        .find(|c| c.name.eq_ignore_ascii_case(prefix))
+                    {
+                        let tpl = match action {
+                            ActionKind::Add => cp.install.as_deref(),
+                            ActionKind::Remove => cp.uninstall.as_deref(),
+                            ActionKind::Update => cp.update.as_deref(),
+                        }
+                        .ok_or_else(|| {
+                            format!(
+                                "custom provider '{}' has no '{}' command template in config.toml",
+                                cp.name, action
+                            )
+                        })?;
+                        let rendered = tpl.replace("{pkg}", pkg);
+                        let mut parts = rendered.split_whitespace();
+                        let cmd_raw = parts
+                            .next()
+                            .ok_or_else(|| format!("empty command template for '{}'", cp.name))?;
+                        let exe = cp.executable.as_deref().unwrap_or(cmd_raw);
+                        let cmd = find_executable(&[exe]).unwrap_or_else(|| cmd_raw.to_string());
+                        let args: Vec<String> = parts.map(ToString::to_string).collect();
+                        return Ok((
+                            ExecutionPlan {
+                                action,
+                                target: pkg.to_string(),
+                                provider: ProviderId::Github,
+                                custom_provider: Some(cp.name.clone()),
+                                command: cmd,
+                                args,
+                                requires_elevation: false,
+                                reversible: cp.uninstall.is_some(),
+                                notes: vec![format!("Custom provider '{}' from config.toml", cp.name)],
+                            },
+                            Vec::new(),
+                        ));
+                    }
+                }
+            }
+        }
         let target = PackageTarget::parse(raw_target)?;
         let chosen_explicit = forced_provider.or(target.explicit_provider);
 
@@ -649,7 +694,7 @@ impl ProviderRegistry {
         config: &BlazyConfig,
         allow_elevation_override: bool,
     ) -> Result<ActionResult, String> {
-        if config.is_denied(plan.provider) {
+        if plan.custom_provider.is_none() && config.is_denied(plan.provider) {
             return Err(format!("provider '{}' is denied by policy", plan.provider));
         }
         if plan.requires_elevation && !(config.allow_elevation || allow_elevation_override) {
@@ -660,23 +705,7 @@ impl ProviderRegistry {
         }
 
         let output = run_command(&plan.command, &plan.args, config.action_timeout_secs).await?;
-        let verified_binary = if output.success() && plan.action == ActionKind::Add {
-            catalog::lookup(&plan.target).and_then(|e| find_executable(&[e.binary]))
-        } else {
-            None
-        };
-        let result = ActionResult {
-            plan,
-            success: output.success(),
-            exit_code: output.exit_code,
-            stdout: output.stdout,
-            stderr: output.stderr,
-            duration_ms: output.duration_ms,
-            verified_binary,
-        };
-        let _ = crate::history::record_result(&result);
-        crate::lockfile::maybe_update_local_lockfile(&result);
-        Ok(result)
+        Ok(finalize_action_result(plan, output))
     }
 
     pub async fn execute_plan_streaming<F>(
@@ -689,7 +718,7 @@ impl ProviderRegistry {
     where
         F: FnMut(&'static str, &str),
     {
-        if config.is_denied(plan.provider) {
+        if plan.custom_provider.is_none() && config.is_denied(plan.provider) {
             return Err(format!("provider '{}' is denied by policy", plan.provider));
         }
         if plan.requires_elevation && !(config.allow_elevation || allow_elevation_override) {
@@ -702,24 +731,33 @@ impl ProviderRegistry {
         let output =
             run_command_streaming(&plan.command, &plan.args, config.action_timeout_secs, on_line)
                 .await?;
-        let verified_binary = if output.success() && plan.action == ActionKind::Add {
-            catalog::lookup(&plan.target).and_then(|e| find_executable(&[e.binary]))
-        } else {
-            None
-        };
-        let result = ActionResult {
-            plan,
-            success: output.success(),
-            exit_code: output.exit_code,
-            stdout: output.stdout,
-            stderr: output.stderr,
-            duration_ms: output.duration_ms,
-            verified_binary,
-        };
-        let _ = crate::history::record_result(&result);
-        crate::lockfile::maybe_update_local_lockfile(&result);
-        Ok(result)
+        Ok(finalize_action_result(plan, output))
     }
+}
+
+fn finalize_action_result(plan: ExecutionPlan, output: exec::CommandOutput) -> ActionResult {
+    let bun_noop = plan.provider == ProviderId::Bun
+        && plan.action == ActionKind::Update
+        && !output.success()
+        && (output.stdout.contains("No package.json") || output.stderr.contains("No package.json"));
+    let success = output.success() || bun_noop;
+    let verified_binary = if success && plan.action == ActionKind::Add {
+        catalog::lookup(&plan.target).and_then(|e| find_executable(&[e.binary]))
+    } else {
+        None
+    };
+    let result = ActionResult {
+        plan,
+        success,
+        exit_code: if bun_noop { Some(0) } else { output.exit_code },
+        stdout: output.stdout,
+        stderr: output.stderr,
+        duration_ms: output.duration_ms,
+        verified_binary,
+    };
+    let _ = crate::history::record_result(&result);
+    crate::lockfile::maybe_update_local_lockfile(&result);
+    result
 }
 
 fn priority_rank(id: ProviderId, config: &BlazyConfig) -> usize {

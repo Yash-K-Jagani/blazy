@@ -101,6 +101,7 @@ mod tests {
             command: "scoop".to_string(),
             args: vec!["install".into(), "ripgrep".into()],
             requires_elevation: false,
+            custom_provider: None,
             reversible: true,
             notes: vec![],
         };

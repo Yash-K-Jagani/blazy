@@ -245,6 +245,7 @@ impl Provider for NodeProvider {
             command: bin,
             args,
             requires_elevation: false,
+            custom_provider: None,
             reversible: true,
             notes: vec![format!("Targets global {bin_name} packages")],
         })

@@ -123,6 +123,7 @@ impl Provider for ChocoProvider {
             command: bin,
             args,
             requires_elevation: true,
+            custom_provider: None,
             reversible: true,
             notes: vec!["Chocolatey typically requires an elevated administrator shell".to_string()],
         })

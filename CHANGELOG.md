@@ -2,6 +2,17 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.4.1] - 2026-12-01
+
+### Fixed
+- **`blazy update *` (`bun update -g`):** Treat `bun update -g` returning `No package.json, so nothing to update` as a clean no-op instead of failing `blazy update *`.
+- **`blazy update *` (`gem update`):** Pass `--no-document` to `gem install` and `gem update` to prevent 300s `rdoc`/`ri` doc-generation timeouts.
+
+### Added
+- **Executable `[[custom_providers]]` Plans:** `blazy install <custom>:<pkg>`, `uninstall`, `update`, and `plan` now resolve and execute templates defined in `config.toml`.
+- **CycloneDX 1.5 SBOM Export (`blazy export --sbom`):** Export installed packages across all detected managers into `blazy.cdx.json`.
+- **Automated Catalog Sync (`.github/workflows/catalog-sync.yml`):** Weekly workflow keeping `catalog.json` up to date.
+
 ## [0.4.0] - 2026-12-01
 
 ### Added
