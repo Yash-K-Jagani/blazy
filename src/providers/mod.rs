@@ -461,8 +461,6 @@ impl ProviderRegistry {
             return Ok((provider.plan(action, &target)?, Vec::new()));
         }
 
-        let statuses = self.detect_fast_all();
-
         // Smart resolution when no provider was explicitly specified
         let mut warnings = Vec::new();
         match action {
@@ -472,14 +470,20 @@ impl ProviderRegistry {
                     let mut cat_matches: Vec<_> = entry
                         .mappings
                         .iter()
-                        .filter(|m| {
-                            !config.is_denied(m.provider)
-                                && statuses.iter().any(|s| s.id == m.provider && s.available)
-                        })
+                        .filter(|m| !config.is_denied(m.provider))
                         .collect();
                     cat_matches.sort_by_key(|m| priority_rank(m.provider, config));
 
-                    if let Some(best) = cat_matches.first() {
+                    let mut avail_matches = Vec::new();
+                    for m in cat_matches {
+                        if let Some(provider) = self.get(m.provider) {
+                            if provider.detect_fast().available {
+                                avail_matches.push(m);
+                            }
+                        }
+                    }
+
+                    if let Some(best) = avail_matches.first() {
                         let resolved_target = PackageTarget {
                             explicit_provider: Some(best.provider),
                             name: best.package_id.clone(),
@@ -493,8 +497,8 @@ impl ProviderRegistry {
                             "Catalog-resolved '{}' -> {}:{} (instant, zero-network)",
                             target.name, best.provider, best.package_id
                         );
-                        if cat_matches.len() > 1 {
-                            let alts: Vec<String> = cat_matches
+                        if avail_matches.len() > 1 {
+                            let alts: Vec<String> = avail_matches
                                 .iter()
                                 .skip(1)
                                 .take(3)
@@ -546,6 +550,7 @@ impl ProviderRegistry {
             }
             ActionKind::Remove | ActionKind::Update => {
                 if target.name == "*" {
+                    let statuses = self.detect_fast_all();
                     if let Some(id) = first_available_priority(&statuses, config) {
                         let provider = self.get(id).unwrap();
                         return Ok((provider.plan(action, &target)?, warnings));

@@ -1,11 +1,10 @@
 [package]
 name = "blazy"
-version = "0.3.3"
+version = "0.3.4"
 edition = "2021"
 description = "Unified, AI-safe meta-package manager for 28 OS and language package managers"
 license = "MIT"
 repository = "https://github.com/Yash-K-Jagani/blazy"
-homepage = "https://github.com/Yash-K-Jagani/blazy"
 readme = "README.md"
 keywords = ["package-manager", "cli", "mcp", "ai-agents", "devtools"]
 categories = ["command-line-utilities", "development-tools"]

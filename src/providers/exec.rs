@@ -60,10 +60,14 @@ fn probe_executable_direct(name: &str) -> Option<String> {
 
     let exts = pathext_list();
     let mut found = None;
+    let mut file_buf = String::with_capacity(key.len() + 8);
     'outer: for dir in path_dirs() {
         if cfg!(windows) {
             for ext in exts {
-                let candidate = dir.join(format!("{key}{ext}"));
+                file_buf.clear();
+                file_buf.push_str(&key);
+                file_buf.push_str(ext);
+                let candidate = dir.join(&file_buf);
                 if candidate.is_file() {
                     found = Some(candidate.to_string_lossy().into_owned());
                     break 'outer;
@@ -112,10 +116,14 @@ fn build_path_index() -> HashMap<String, Vec<String>> {
         };
         let mut dir_files: Vec<(String, String)> = Vec::new();
         for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_file() {
+            let is_file = entry
+                .file_type()
+                .map(|ft| ft.is_file() || ft.is_symlink())
+                .unwrap_or(false);
+            if !is_file {
                 continue;
             }
+            let path = entry.path();
             let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
                 continue;
             };

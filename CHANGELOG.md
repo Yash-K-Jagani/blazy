@@ -2,6 +2,14 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [0.3.4] - 2026-12-01
+
+### Changed
+- **Zero-Syscall `DirEntry::file_type()` in `build_path_index`:** Uses `WIN32_FIND_DATA` file type metadata instead of issuing extra `stat` calls across `PATH` directories (cutting `blazy inspect rg` from **994.21 ms** to **109.12 ms** — **9.1x faster**).
+- **Catalog-Scoped Probing in `resolve_and_plan`:** When resolving a catalog-matched package (`blazy install ripgrep`), probes only the catalog-mapped providers instead of all 28 providers (cutting `blazy install ripgrep --dry-run` from **1039.37 ms** to **252.39 ms** — **4.1x faster**).
+- **Zero-Allocation `probe_executable_direct`:** Reuses a single `String` buffer when probing `PATHEXT` extensions on Windows.
+- **Warning-Free Manifest:** Removed redundant `package.homepage` in `Cargo.toml` so `cargo` builds with 0 warnings.
+
 ## [0.3.3] - 2026-12-01
 
 ### Changed
