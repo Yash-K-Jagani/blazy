@@ -1047,7 +1047,17 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
             commands::run_cloud_command(action, cli.json, &config, config_warnings).await
         }
         Commands::Checkpoint { action } => {
-            commands::run_checkpoint_command(action, cli.json, &config, config_warnings, &registry).await
+            commands::run_checkpoint_command(
+                action,
+                cli.json,
+                cli.ndjson,
+                cli.yes,
+                cli.allow_elevation,
+                &config,
+                config_warnings,
+                &registry,
+            )
+            .await
         }
     }
 }

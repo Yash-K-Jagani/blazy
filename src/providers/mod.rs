@@ -556,6 +556,7 @@ impl ProviderRegistry {
                         if let Some(provider) = self.get(m.provider) {
                             if provider.detect_fast().available {
                                 avail_matches.push(m);
+                                break;
                             }
                         }
                     }

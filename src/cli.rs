@@ -424,6 +424,14 @@ pub enum CheckpointAction {
     },
     /// List saved checkpoints
     List,
+    /// Restore an environment from a saved checkpoint (runs `blazy sync`)
+    Restore {
+        /// Checkpoint name or path
+        name: String,
+        /// Preview the restore diff without modifying packages
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

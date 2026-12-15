@@ -2,6 +2,17 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [1.1.1] - 2026-12-15
+
+### Added
+- **`blazy checkpoint restore <name>`:** Complete the checkpoint/rollback workflow by restoring from saved `.toml` snapshots (with `--dry-run`).
+- **OSV.dev Parser & Unit Tests:** Extracted `parse_osv_batch_response` with unit test coverage.
+
+### Changed
+- **Sub-100ms Catalog Install Plans:** `resolve_and_plan` now stops probing once the highest-priority available catalog provider is found.
+- **Modular `src/commands/` Architecture:** Split `src/commands.rs` into `commands/mod.rs`, `commands/cve.rs`, and `commands/ops.rs`.
+- **Updated Dependencies:** Updated yanked `serde` and `pin-project-lite` versions in `Cargo.lock`.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added
