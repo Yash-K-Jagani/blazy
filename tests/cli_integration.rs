@@ -259,3 +259,28 @@ fn cli_self_update_dry_run_json() {
     assert_eq!(json["data"]["current_version"], env!("CARGO_PKG_VERSION"));
     assert!(json["data"]["command_line"].as_str().is_some());
 }
+
+#[test]
+fn cli_lang_setup_dry_run_and_migrate_json() {
+    let out = Command::new(blazy_bin())
+        .args(["--json", "lang", "setup", "--dry-run"])
+        .output()
+        .expect("failed to run lang setup dry-run");
+    assert!(out.status.success());
+    let json: Value = serde_json::from_slice(&out.stdout).expect("valid json");
+    assert_eq!(json["ok"], true);
+    let steps = json["data"].as_array().unwrap();
+    assert!(steps.iter().any(|s| s["provider"] == "cargo"));
+
+    let tmp = std::env::temp_dir().join("blazy_it_migrate.toml");
+    std::fs::write(&tmp, "tools = [\"ripgrep\", \"fd\"]\n").unwrap();
+    let mig = Command::new(blazy_bin())
+        .args(["--json", "migrate", "--to", "linux", "--file", tmp.to_str().unwrap()])
+        .output()
+        .expect("failed to run migrate");
+    let _ = std::fs::remove_file(&tmp);
+    assert!(mig.status.success());
+    let mig_json: Value = serde_json::from_slice(&mig.stdout).unwrap();
+    assert_eq!(mig_json["ok"], true);
+    assert_eq!(mig_json["data"]["mapped_count"], 2);
+}

@@ -54,6 +54,13 @@ pub fn detect_project_context(dir: &Path) -> ProjectContext {
     if dir.join("pyproject.toml").exists() || dir.join("uv.lock").exists() {
         markers.push("pyproject.toml".to_string());
         preferred.push(ProviderId::Uv);
+    } else if dir.join("requirements.txt").exists() {
+        markers.push("requirements.txt".to_string());
+        preferred.push(ProviderId::Pip);
+    }
+    if dir.join("deno.json").exists() || dir.join("deno.jsonc").exists() {
+        markers.push("deno.json".to_string());
+        preferred.push(ProviderId::Deno);
     }
     if dir.join("Cargo.toml").exists() {
         markers.push("Cargo.toml".to_string());
@@ -71,11 +78,65 @@ pub fn detect_project_context(dir: &Path) -> ProjectContext {
         markers.push("composer.json".to_string());
         preferred.push(ProviderId::Composer);
     }
+    if dir.join("pubspec.yaml").exists() {
+        markers.push("pubspec.yaml".to_string());
+        preferred.push(ProviderId::Dart);
+    }
+    if dir.join("dune-project").exists() {
+        markers.push("dune-project".to_string());
+        preferred.push(ProviderId::Opam);
+    }
+    if dir.join("vcpkg.json").exists() {
+        markers.push("vcpkg.json".to_string());
+        preferred.push(ProviderId::Vcpkg);
+    }
 
     ProjectContext {
         markers,
         preferred_providers: preferred,
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectSetupStep {
+    pub provider: ProviderId,
+    pub marker: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub available: bool,
+}
+
+pub fn plan_project_setup(dir: &Path) -> Vec<ProjectSetupStep> {
+    let ctx = detect_project_context(dir);
+    let mut steps = Vec::new();
+    for provider in ctx.preferred_providers {
+        let (marker, bin, args): (&str, &str, Vec<&str>) = match provider {
+            ProviderId::Bun => ("bun.lock", "bun", vec!["install"]),
+            ProviderId::Pnpm => ("pnpm-lock.yaml", "pnpm", vec!["install"]),
+            ProviderId::Yarn => ("yarn.lock", "yarn", vec!["install"]),
+            ProviderId::Npm => ("package.json", "npm", vec!["install"]),
+            ProviderId::Uv => ("pyproject.toml", "uv", vec!["sync"]),
+            ProviderId::Pip => ("requirements.txt", "pip", vec!["install", "-r", "requirements.txt"]),
+            ProviderId::Deno => ("deno.json", "deno", vec!["install"]),
+            ProviderId::Cargo => ("Cargo.toml", "cargo", vec!["fetch"]),
+            ProviderId::Go => ("go.mod", "go", vec!["mod", "download"]),
+            ProviderId::Gem => ("Gemfile", "bundle", vec!["install"]),
+            ProviderId::Composer => ("composer.json", "composer", vec!["install"]),
+            ProviderId::Dart => ("pubspec.yaml", "dart", vec!["pub", "get"]),
+            ProviderId::Opam => ("dune-project", "opam", vec!["install", ".", "--deps-only", "-y"]),
+            ProviderId::Vcpkg => ("vcpkg.json", "vcpkg", vec!["install"]),
+            _ => continue,
+        };
+        let exe = find_executable(&[bin]);
+        steps.push(ProjectSetupStep {
+            provider,
+            marker: marker.to_string(),
+            available: exe.is_some(),
+            command: exe.unwrap_or_else(|| bin.to_string()),
+            args: args.into_iter().map(ToString::to_string).collect(),
+        });
+    }
+    steps
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

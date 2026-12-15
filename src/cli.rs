@@ -188,6 +188,14 @@ pub enum Commands {
         /// Export installed packages as a CycloneDX 1.5 SBOM JSON file
         #[arg(long)]
         sbom: bool,
+
+        /// Export a Dockerfile that provisions this environment with blazy
+        #[arg(long)]
+        dockerfile: bool,
+
+        /// Export a .devcontainer/devcontainer.json configuration
+        #[arg(long)]
+        devcontainer: bool,
     },
 
     /// Sync missing packages declared in blazy.toml
@@ -253,6 +261,10 @@ pub enum Commands {
         /// Interactively remove duplicate installations (keeps your highest-priority provider)
         #[arg(long)]
         fix: bool,
+
+        /// Query OSV.dev for known security vulnerabilities (CVEs) in installed language packages
+        #[arg(long)]
+        cve: bool,
     },
 
     /// Generate shell tab-completion scripts (powershell, bash, zsh, fish, elvish)
@@ -345,8 +357,85 @@ pub enum Commands {
         dry_run: bool,
     },
 
+    /// Inspect or set up programming language toolchains & project dependencies
+    #[command(alias = "toolchain")]
+    Lang {
+        #[command(subcommand)]
+        action: Option<LangAction>,
+    },
+
+    /// Translate your current environment or blazy.toml to another OS (windows, macos, linux)
+    Migrate {
+        /// Target operating system
+        #[arg(long, value_enum)]
+        to: MigrateOs,
+
+        /// Optional manifest file to translate (defaults to scanning installed packages if absent)
+        #[arg(long, default_value = "blazy.toml")]
+        file: String,
+    },
+
+    /// Sync blazy.toml profiles to/from a private GitHub Gist via `gh`
+    Cloud {
+        #[command(subcommand)]
+        action: CloudAction,
+    },
+
+    /// Save or list local environment checkpoints before bulk updates
+    Checkpoint {
+        #[command(subcommand)]
+        action: CheckpointAction,
+    },
+
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum MigrateOs {
+    Windows,
+    Macos,
+    Linux,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CloudAction {
+    /// Push blazy.toml to a private GitHub Gist
+    Push {
+        #[arg(long, default_value = "blazy.toml")]
+        file: String,
+    },
+    /// Pull blazy.toml from a GitHub Gist ID
+    Pull {
+        /// GitHub Gist ID or URL
+        id: String,
+        #[arg(long, default_value = "blazy.toml")]
+        file: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CheckpointAction {
+    /// Save a snapshot of currently installed packages
+    Save {
+        /// Optional checkpoint name (defaults to timestamp)
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// List saved checkpoints
+    List,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum LangAction {
+    /// Show detected language package managers and current project manifests
+    Status,
+    /// Install dependencies for detected language manifests (Cargo.toml, package.json, pyproject.toml, etc.)
+    Setup {
+        /// Show the setup commands without running them
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
