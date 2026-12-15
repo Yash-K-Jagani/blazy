@@ -121,6 +121,25 @@ impl Manifest {
         })
     }
 
+    pub fn to_dockerfile() -> String {
+        "FROM ubuntu:24.04\n\
+         RUN apt-get update && apt-get install -y curl ca-certificates && rm -rf /var/lib/apt/lists/*\n\
+         RUN curl -fsSL https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/install.sh | sh\n\
+         ENV PATH=\"/root/.local/bin:${PATH}\"\n\
+         WORKDIR /workspace\n\
+         COPY blazy.toml /workspace/blazy.toml\n\
+         RUN blazy sync --file /workspace/blazy.toml --yes --allow-elevation\n"
+            .to_string()
+    }
+
+    pub fn to_devcontainer_json() -> serde_json::Value {
+        serde_json::json!({
+            "name": "blazy-dev-environment",
+            "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+            "postCreateCommand": "curl -fsSL https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/install.sh | sh && export PATH=\"$HOME/.local/bin:$PATH\" && blazy sync --yes --allow-elevation"
+        })
+    }
+
     pub fn diff_against_installed(
         &self,
         installed: &[InstalledPackage],

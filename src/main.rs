@@ -153,8 +153,12 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Commands::Export { file, r#in, force, pin, portable, sbom } => {
-            let out_file = if sbom && file == "blazy.toml" {
+        Commands::Export { file, r#in, force, pin, portable, sbom, dockerfile, devcontainer } => {
+            let out_file = if dockerfile && file == "blazy.toml" {
+                "Dockerfile".to_string()
+            } else if devcontainer && file == "blazy.toml" {
+                ".devcontainer/devcontainer.json".to_string()
+            } else if sbom && file == "blazy.toml" {
                 "blazy.cdx.json".to_string()
             } else {
                 file
@@ -164,6 +168,43 @@ async fn main() -> ExitCode {
                 let msg = format!("manifest '{}' already exists (pass --force to overwrite)", path.display());
                 emit_error(cli.json, "MANIFEST_EXISTS", &msg, None);
                 return ExitCode::FAILURE;
+            }
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if dockerfile {
+                let content = Manifest::to_dockerfile();
+                return match std::fs::write(path, content) {
+                    Ok(()) => {
+                        if cli.json {
+                            print_json_ok(serde_json::json!({ "file": out_file, "format": "dockerfile" }), config_warnings);
+                        } else {
+                            println!("Exported Dockerfile to {out_file}");
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        emit_error(cli.json, "MANIFEST_WRITE_FAILED", &format!("failed to write {out_file}: {err}"), None);
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+            if devcontainer {
+                let rendered = serde_json::to_string_pretty(&Manifest::to_devcontainer_json()).unwrap_or_default();
+                return match std::fs::write(path, rendered) {
+                    Ok(()) => {
+                        if cli.json {
+                            print_json_ok(serde_json::json!({ "file": out_file, "format": "devcontainer" }), config_warnings);
+                        } else {
+                            println!("Exported devcontainer config to {out_file}");
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        emit_error(cli.json, "MANIFEST_WRITE_FAILED", &format!("failed to write {out_file}: {err}"), None);
+                        ExitCode::FAILURE
+                    }
+                };
             }
             let (installed, mut warnings) = registry.list_all(&r#in, &config).await;
             warnings.extend(config_warnings);
@@ -395,9 +436,50 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
             }
             ExitCode::SUCCESS
         }
-        Commands::Audit { r#in, fix } => {
+        Commands::Audit { r#in, fix, cve } => {
+            let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Auditing installed packages");
             let (installed, mut warnings) = registry.list_all(&r#in, &config).await;
+            spinner.finish().await;
             warnings.extend(config_warnings);
+            if cve {
+                let cve_spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Querying OSV.dev for CVEs");
+                let cve_res = commands::run_cve_audit(&installed, config.query_timeout_secs).await;
+                cve_spinner.finish().await;
+                match cve_res {
+                    Ok(findings) => {
+                        if cli.json {
+                            print_json_ok(
+                                serde_json::json!({
+                                    "total_packages": installed.len(),
+                                    "vulnerable_count": findings.len(),
+                                    "findings": findings
+                                }),
+                                warnings,
+                            );
+                        } else if findings.is_empty() {
+                            println!("CVE audit clean: 0 known vulnerabilities across {} packages.", installed.len());
+                        } else {
+                            println!("Found {} vulnerable package(s):\n", findings.len());
+                            for f in &findings {
+                                println!(
+                                    "  - {}:{}@{} [{}] -> {}",
+                                    f.provider,
+                                    f.package,
+                                    f.version,
+                                    f.ecosystem,
+                                    f.vuln_ids.join(", ")
+                                );
+                                println!("    fix: {}", f.fix_command);
+                            }
+                        }
+                        return if findings.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+                    }
+                    Err(err) => {
+                        emit_error(cli.json, "CVE_AUDIT_FAILED", &err, commands::suggest_remediation(&err));
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
             let duplicates = diagnostics::find_duplicates(&installed);
             if cli.json {
                 print_json_ok(
@@ -954,6 +1036,18 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
         Commands::Ui => commands::run_interactive_ui(&config, &registry).await,
         Commands::SelfUpdate { check, dry_run } => {
             commands::run_self_update(check, dry_run, cli.json, &config, config_warnings).await
+        }
+        Commands::Lang { action } => {
+            commands::run_lang_command(action, cli.json, &config, config_warnings, &registry).await
+        }
+        Commands::Migrate { to, file } => {
+            commands::run_migrate(to, &file, cli.json, &config, config_warnings, &registry).await
+        }
+        Commands::Cloud { action } => {
+            commands::run_cloud_command(action, cli.json, &config, config_warnings).await
+        }
+        Commands::Checkpoint { action } => {
+            commands::run_checkpoint_command(action, cli.json, &config, config_warnings, &registry).await
         }
     }
 }

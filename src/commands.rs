@@ -680,6 +680,406 @@ pub async fn run_sync(
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CveFinding {
+    pub provider: ProviderId,
+    pub package: String,
+    pub version: String,
+    pub ecosystem: String,
+    pub vuln_ids: Vec<String>,
+    pub fix_command: String,
+}
+
+fn osv_ecosystem(id: ProviderId) -> Option<&'static str> {
+    match id {
+        ProviderId::Cargo => Some("crates.io"),
+        ProviderId::Npm | ProviderId::Pnpm | ProviderId::Yarn | ProviderId::Bun => Some("npm"),
+        ProviderId::Pip | ProviderId::Uv | ProviderId::Pipx => Some("PyPI"),
+        ProviderId::Go => Some("Go"),
+        ProviderId::Gem => Some("RubyGems"),
+        ProviderId::Composer => Some("Packagist"),
+        ProviderId::Dotnet => Some("NuGet"),
+        ProviderId::Dart => Some("Pub"),
+        _ => None,
+    }
+}
+
+pub async fn run_cve_audit(
+    installed: &[crate::model::InstalledPackage],
+    timeout_secs: u64,
+) -> Result<Vec<CveFinding>, String> {
+    let mut queries = Vec::new();
+    let mut meta: Vec<(&crate::model::InstalledPackage, &'static str, String)> = Vec::new();
+
+    for pkg in installed {
+        let Some(eco) = osv_ecosystem(pkg.provider) else {
+            continue;
+        };
+        let Some(ver) = pkg.version.as_deref().map(str::trim).filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        queries.push(serde_json::json!({
+            "version": ver,
+            "package": { "name": pkg.name, "ecosystem": eco }
+        }));
+        meta.push((pkg, eco, ver.to_string()));
+        if queries.len() >= 200 {
+            break;
+        }
+    }
+
+    if queries.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let tmp_path = std::env::temp_dir().join(format!("blazy_osv_{}.json", std::process::id()));
+    let body = serde_json::json!({ "queries": queries });
+    std::fs::write(&tmp_path, body.to_string())
+        .map_err(|e| format!("failed to write OSV query payload: {e}"))?;
+
+    let out = crate::providers::exec::run_command(
+        "curl",
+        &[
+            "-fsSL".into(),
+            "-X".into(),
+            "POST".into(),
+            "-H".into(),
+            "Content-Type: application/json".into(),
+            "-d".into(),
+            format!("@{}", tmp_path.display()),
+            "https://api.osv.dev/v1/querybatch".into(),
+        ],
+        timeout_secs.max(30),
+    )
+    .await;
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let out = out?;
+    if !out.success() {
+        return Err(format!("OSV.dev query failed: {}", out.stderr.trim()));
+    }
+    let resp: serde_json::Value =
+        serde_json::from_str(&out.stdout).map_err(|e| format!("invalid OSV.dev JSON: {e}"))?;
+    let Some(results) = resp.get("results").and_then(|r| r.as_array()) else {
+        return Ok(Vec::new());
+    };
+
+    let mut findings = Vec::new();
+    for (idx, item) in results.iter().enumerate() {
+        let Some((pkg, eco, ver)) = meta.get(idx) else {
+            continue;
+        };
+        let Some(vulns) = item.get("vulns").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        if vulns.is_empty() {
+            continue;
+        }
+        let vuln_ids: Vec<String> = vulns
+            .iter()
+            .filter_map(|v| v.get("id").and_then(|s| s.as_str()).map(ToString::to_string))
+            .collect();
+        if !vuln_ids.is_empty() {
+            findings.push(CveFinding {
+                provider: pkg.provider,
+                package: pkg.name.clone(),
+                version: ver.clone(),
+                ecosystem: (*eco).to_string(),
+                vuln_ids,
+                fix_command: format!("blazy update {}:{}", pkg.provider.as_str(), pkg.id),
+            });
+        }
+    }
+    Ok(findings)
+}
+
+pub async fn run_migrate(
+    to: crate::cli::MigrateOs,
+    file: &str,
+    json_mode: bool,
+    config: &BlazyConfig,
+    warnings: Vec<String>,
+    registry: &ProviderRegistry,
+) -> ExitCode {
+    use crate::cli::MigrateOs;
+    let target_providers: &[ProviderId] = match to {
+        MigrateOs::Windows => &[
+            ProviderId::Scoop,
+            ProviderId::Winget,
+            ProviderId::Choco,
+            ProviderId::Cargo,
+            ProviderId::Uv,
+            ProviderId::Pip,
+            ProviderId::Npm,
+            ProviderId::Go,
+        ],
+        MigrateOs::Macos => &[
+            ProviderId::Brew,
+            ProviderId::Cargo,
+            ProviderId::Uv,
+            ProviderId::Pip,
+            ProviderId::Npm,
+            ProviderId::Go,
+        ],
+        MigrateOs::Linux => &[
+            ProviderId::Apt,
+            ProviderId::Pacman,
+            ProviderId::Dnf,
+            ProviderId::Brew,
+            ProviderId::Cargo,
+            ProviderId::Uv,
+            ProviderId::Pip,
+            ProviderId::Npm,
+            ProviderId::Go,
+        ],
+    };
+
+    let source_names: Vec<String> = if std::path::Path::new(file).exists() {
+        match Manifest::load(std::path::Path::new(file)) {
+            Ok(m) => m
+                .tools
+                .into_iter()
+                .chain(m.packages.into_values().flatten())
+                .collect(),
+            Err(err) => {
+                emit_error(json_mode, "MANIFEST_READ_FAILED", &err, None);
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        let spinner = crate::output::Spinner::start(!json_mode, "Scanning installed packages for migration");
+        let (installed, _) = registry.list_all(&[], config).await;
+        spinner.finish().await;
+        installed.into_iter().map(|p| p.name).collect()
+    };
+
+    let mut mapped = Vec::new();
+    let mut unmapped = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for raw in source_names {
+        let base = raw.split('@').next().unwrap_or(&raw).trim();
+        if base.is_empty() || !seen.insert(base.to_ascii_lowercase()) {
+            continue;
+        }
+        if let Some(entry) = catalog::lookup_dynamic(base) {
+            if let Some(m) = target_providers
+                .iter()
+                .find_map(|tp| entry.mappings.iter().find(|em| em.provider == *tp))
+            {
+                mapped.push(serde_json::json!({
+                    "canonical": entry.canonical,
+                    "provider": m.provider,
+                    "package_id": m.package_id
+                }));
+                continue;
+            }
+        }
+        unmapped.push(base.to_string());
+    }
+
+    if json_mode {
+        print_json_ok(
+            serde_json::json!({
+                "target_os": format!("{to:?}").to_ascii_lowercase(),
+                "mapped_count": mapped.len(),
+                "mapped": mapped,
+                "unmapped": unmapped,
+            }),
+            warnings,
+        );
+    } else {
+        println!(
+            "Migration plan to {:?} ({} mapped, {} unmapped):",
+            to,
+            mapped.len(),
+            unmapped.len()
+        );
+        for item in &mapped {
+            println!(
+                "  - {} -> {}:{}",
+                item["canonical"].as_str().unwrap_or("-"),
+                item["provider"].as_str().unwrap_or("-"),
+                item["package_id"].as_str().unwrap_or("-")
+            );
+        }
+        if !unmapped.is_empty() {
+            println!("\nUnmapped (no catalog entry for target OS): {}", unmapped.join(", "));
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+pub async fn run_cloud_command(
+    action: crate::cli::CloudAction,
+    json_mode: bool,
+    config: &BlazyConfig,
+    warnings: Vec<String>,
+) -> ExitCode {
+    use crate::cli::CloudAction;
+    let Some(gh) = crate::providers::exec::find_executable(&["gh"]) else {
+        emit_error(
+            json_mode,
+            "GH_NOT_FOUND",
+            "GitHub CLI (`gh`) is required for `blazy cloud`.",
+            Some("Install it with `blazy install gh` and run `gh auth login`.".to_string()),
+        );
+        return ExitCode::FAILURE;
+    };
+
+    match action {
+        CloudAction::Push { file } => {
+            if !std::path::Path::new(&file).exists() {
+                emit_error(
+                    json_mode,
+                    "MANIFEST_NOT_FOUND",
+                    &format!("Manifest '{file}' does not exist."),
+                    Some("Run `blazy init` or `blazy export --portable` first.".to_string()),
+                );
+                return ExitCode::FAILURE;
+            }
+            match crate::providers::exec::run_command(
+                &gh,
+                &[
+                    "gist".into(),
+                    "create".into(),
+                    file.clone(),
+                    "--desc".into(),
+                    "blazy environment profile".into(),
+                ],
+                config.query_timeout_secs.max(30),
+            )
+            .await
+            {
+                Ok(out) if out.success() => {
+                    let url = out.stdout.trim().to_string();
+                    if json_mode {
+                        print_json_ok(serde_json::json!({ "gist_url": url, "file": file }), warnings);
+                    } else {
+                        println!("Pushed {file} to private GitHub Gist: {url}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Ok(out) => {
+                    emit_error(json_mode, "CLOUD_PUSH_FAILED", out.stderr.trim(), None);
+                    ExitCode::FAILURE
+                }
+                Err(err) => {
+                    emit_error(json_mode, "CLOUD_PUSH_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        CloudAction::Pull { id, file } => {
+            let gist_id = id.rsplit('/').next().unwrap_or(&id).to_string();
+            match crate::providers::exec::run_command(
+                &gh,
+                &["gist".into(), "view".into(), gist_id.clone(), "--raw".into()],
+                config.query_timeout_secs.max(30),
+            )
+            .await
+            {
+                Ok(out) if out.success() => {
+                    if let Err(e) = std::fs::write(&file, &out.stdout) {
+                        emit_error(json_mode, "MANIFEST_WRITE_FAILED", &e.to_string(), None);
+                        return ExitCode::FAILURE;
+                    }
+                    if json_mode {
+                        print_json_ok(serde_json::json!({ "gist_id": gist_id, "file": file }), warnings);
+                    } else {
+                        println!("Pulled profile from gist {gist_id} -> {file}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Ok(out) => {
+                    emit_error(json_mode, "CLOUD_PULL_FAILED", out.stderr.trim(), None);
+                    ExitCode::FAILURE
+                }
+                Err(err) => {
+                    emit_error(json_mode, "CLOUD_PULL_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    }
+}
+
+pub async fn run_checkpoint_command(
+    action: crate::cli::CheckpointAction,
+    json_mode: bool,
+    config: &BlazyConfig,
+    warnings: Vec<String>,
+    registry: &ProviderRegistry,
+) -> ExitCode {
+    use crate::cli::CheckpointAction;
+    let dir = BlazyConfig::global_config_path()
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("checkpoints");
+
+    match action {
+        CheckpointAction::Save { name } => {
+            let _ = std::fs::create_dir_all(&dir);
+            let stamp = name.unwrap_or_else(|| {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                format!("checkpoint-{secs}")
+            });
+            let path = dir.join(format!("{stamp}.toml"));
+            let spinner = crate::output::Spinner::start(!json_mode, "Saving environment checkpoint");
+            let (installed, _) = registry.list_all(&[], config).await;
+            spinner.finish().await;
+            let manifest = Manifest::from_installed_opts(&installed, true, false);
+            match manifest.save(&path) {
+                Ok(()) => {
+                    if json_mode {
+                        print_json_ok(
+                            serde_json::json!({
+                                "name": stamp,
+                                "file": path.display().to_string(),
+                                "package_count": installed.len()
+                            }),
+                            warnings,
+                        );
+                    } else {
+                        println!("Saved checkpoint '{}' ({} packages) at {}", stamp, installed.len(), path.display());
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    emit_error(json_mode, "CHECKPOINT_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        CheckpointAction::List => {
+            let mut files = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|s| s.to_str()) == Some("toml") {
+                        files.push(p.display().to_string());
+                    }
+                }
+            }
+            files.sort();
+            if json_mode {
+                print_json_ok(files, warnings);
+            } else if files.is_empty() {
+                println!("No checkpoints saved yet. Run `blazy checkpoint save` to create one.");
+            } else {
+                println!("Saved checkpoints:");
+                for f in &files {
+                    println!("  - {f}");
+                }
+            }
+            ExitCode::SUCCESS
+        }
+    }
+}
+
 pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistry) -> ExitCode {
     loop {
         println!("\n=== blazy interactive dashboard ===");
@@ -1011,5 +1411,160 @@ mod tests {
         assert_eq!(parse_semver_tuple("0.3.1"), Some((0, 3, 1)));
         assert!(parse_semver_tuple("0.3.2") > parse_semver_tuple("0.3.1"));
         assert_eq!(parse_semver_tuple("invalid"), None);
+    }
+}
+
+pub async fn run_lang_command(
+    action: Option<crate::cli::LangAction>,
+    json_mode: bool,
+    config: &BlazyConfig,
+    warnings: Vec<String>,
+    registry: &ProviderRegistry,
+) -> ExitCode {
+    use crate::cli::LangAction;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let act = action.unwrap_or(LangAction::Status);
+
+    match act {
+        LangAction::Status => {
+            let spinner = crate::output::Spinner::start(!json_mode, "Inspecting language toolchains");
+            let all = registry.detect_all().await;
+            spinner.finish().await;
+            let lang_providers: Vec<_> = all
+                .into_iter()
+                .filter(|s| s.category != crate::model::ProviderCategory::System || s.id == ProviderId::Vcpkg)
+                .collect();
+            let steps = runner::plan_project_setup(&cwd);
+            if json_mode {
+                print_json_ok(
+                    serde_json::json!({
+                        "project_dir": cwd.display().to_string(),
+                        "language_managers": lang_providers,
+                        "project_setup_steps": steps,
+                    }),
+                    warnings,
+                );
+            } else {
+                println!("Language Package Managers:");
+                println!("{:<10} {:<10} {:<16} {}", "ID", "STATUS", "VERSION", "PATH");
+                println!("{}", "-".repeat(72));
+                for p in &lang_providers {
+                    let st = if p.available { "ready" } else { "-" };
+                    let ver = p.version.as_deref().unwrap_or("-");
+                    let exe = p.executable.as_deref().unwrap_or("-");
+                    println!("{:<10} {:<10} {:<16} {}", p.id.as_str(), st, ver, exe);
+                }
+                println!("\nProject Manifests ({}):", cwd.display());
+                if steps.is_empty() {
+                    println!("  No language project manifests detected.");
+                } else {
+                    for s in &steps {
+                        let ready = if s.available { "ready" } else { "missing" };
+                        println!(
+                            "  - {} ({}) -> {} {} [{}]",
+                            s.marker,
+                            s.provider,
+                            s.command,
+                            s.args.join(" "),
+                            ready
+                        );
+                    }
+                }
+                crate::output::print_warnings(&warnings);
+            }
+            ExitCode::SUCCESS
+        }
+        LangAction::Setup { dry_run } => {
+            let steps = runner::plan_project_setup(&cwd);
+            if steps.is_empty() {
+                emit_error(
+                    json_mode,
+                    "NO_PROJECT_MANIFESTS",
+                    &format!("No language project manifests found in {}", cwd.display()),
+                    Some("Run inside a directory containing Cargo.toml, package.json, pyproject.toml, go.mod, Gemfile, composer.json, etc.".to_string()),
+                );
+                return ExitCode::FAILURE;
+            }
+            if dry_run {
+                if json_mode {
+                    print_json_ok(steps, warnings);
+                } else {
+                    println!("Language Project Setup Plan ({}):", cwd.display());
+                    for s in &steps {
+                        println!("  - [{}] {} {}", s.marker, s.command, s.args.join(" "));
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+
+            let mut all_ok = true;
+            let mut results = Vec::new();
+            for s in &steps {
+                if !s.available {
+                    all_ok = false;
+                    let msg = format!("required toolchain '{}' for {} is not on PATH", s.command, s.marker);
+                    if !json_mode {
+                        eprintln!("error: {msg}");
+                        eprintln!("fix:   Run `blazy bootstrap {}` or install it first.", s.provider);
+                    }
+                    results.push(serde_json::json!({
+                        "provider": s.provider,
+                        "marker": s.marker,
+                        "success": false,
+                        "error": msg
+                    }));
+                    continue;
+                }
+                match crate::providers::exec::run_command(&s.command, &s.args, config.action_timeout_secs).await {
+                    Ok(out) => {
+                        let ok = out.success();
+                        if !ok {
+                            all_ok = false;
+                        }
+                        if !json_mode {
+                            if !out.stdout.trim().is_empty() {
+                                println!("{}", out.stdout.trim_end());
+                            }
+                            if !out.stderr.trim().is_empty() {
+                                eprintln!("{}", out.stderr.trim_end());
+                            }
+                            println!(
+                                "[{}] {} ({}) in {}ms",
+                                if ok { "ok" } else { "failed" },
+                                s.provider,
+                                s.marker,
+                                out.duration_ms
+                            );
+                        }
+                        results.push(serde_json::json!({
+                            "provider": s.provider,
+                            "marker": s.marker,
+                            "success": ok,
+                            "duration_ms": out.duration_ms
+                        }));
+                    }
+                    Err(err) => {
+                        all_ok = false;
+                        if !json_mode {
+                            eprintln!("error: {err}");
+                        }
+                        results.push(serde_json::json!({
+                            "provider": s.provider,
+                            "marker": s.marker,
+                            "success": false,
+                            "error": err
+                        }));
+                    }
+                }
+            }
+            if json_mode {
+                print_json_ok(serde_json::json!({ "ok": all_ok, "steps": results }), warnings);
+            }
+            if all_ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
     }
 }

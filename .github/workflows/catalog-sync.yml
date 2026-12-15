@@ -18,7 +18,7 @@ jobs:
           git clone --depth=1 https://github.com/ScoopInstaller/Main.git /tmp/scoop-main
           git clone --depth=1 https://github.com/ScoopInstaller/Extras.git /tmp/scoop-extras
           python3 - <<'PY'
-          import glob, json, os
+          import glob, json, os, urllib.request
           existing = json.load(open("catalog.json", encoding="utf-8"))
           seen = {e["canonical"].lower(): e for e in existing}
           for bucket, base in [("main", "/tmp/scoop-main"), ("extras", "/tmp/scoop-extras")]:
@@ -41,6 +41,28 @@ jobs:
                       "summary": str(desc)[:160],
                       "mappings": [{"provider": "scoop", "package_id": name}],
                   }
+          try:
+              req = urllib.request.urlopen("https://formulae.brew.sh/api/formula.json", timeout=30)
+              brew_formulas = json.loads(req.read().decode("utf-8"))
+              for f in brew_formulas:
+                  name = f.get("name")
+                  if not name:
+                      continue
+                  key = name.lower()
+                  if key in seen:
+                      provs = {m["provider"] for m in seen[key].get("mappings", [])}
+                      if "brew" not in provs:
+                          seen[key]["mappings"].append({"provider": "brew", "package_id": name})
+                  else:
+                      seen[key] = {
+                          "canonical": name,
+                          "aliases": [],
+                          "binary": name,
+                          "summary": str(f.get("desc") or f"{name} (Homebrew)")[:160],
+                          "mappings": [{"provider": "brew", "package_id": name}],
+                      }
+          except Exception as exc:
+              print(f"Homebrew sync skipped: {exc}")
           out = sorted(seen.values(), key=lambda x: x["canonical"].lower())
           with open("catalog.json", "w", encoding="utf-8") as f:
               json.dump(out, f, separators=(",", ":"), ensure_ascii=False)

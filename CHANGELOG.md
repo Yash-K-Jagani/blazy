@@ -2,6 +2,17 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [1.1.0] - 2026-12-15
+
+### Added
+- **Polyglot Language Project Engine (`blazy lang status` / `blazy lang setup`):** Inspect all language package managers and auto-detect/bootstrap project manifests (`Cargo.toml`, `package.json`, `pnpm-lock.yaml`, `bun.lock`, `pyproject.toml`, `requirements.txt`, `go.mod`, `Gemfile`, `composer.json`, `pubspec.yaml`, `deno.json`, `dune-project`, `vcpkg.json`).
+- **Live CVE Scanner (`blazy audit --cve`):** Batch-queries `api.osv.dev` across installed language packages (`crates.io`, `npm`, `PyPI`, `Go`, `RubyGems`, `Packagist`, `NuGet`, `Pub`) and prints actionable `blazy update` fix commands.
+- **Container & Devcontainer Export (`blazy export --dockerfile`, `--devcontainer`):** Generate reproducible `Dockerfile` and `.devcontainer/devcontainer.json` setups from `blazy.toml`.
+- **Cross-OS Migration (`blazy migrate --to <windows|macos|linux>`):** Translate your current environment or `blazy.toml` to target OS equivalents via the catalog.
+- **Cloud Gist Sync (`blazy cloud push` / `pull`):** Back up and restore `blazy.toml` via private GitHub Gists (`gh`).
+- **Environment Checkpoints (`blazy checkpoint save` / `list`):** Save pinned snapshots of installed packages before bulk updates.
+- **Homebrew Cross-Mapping in `catalog-sync.yml`:** Weekly catalog sync now also cross-maps Homebrew Formulae from `formulae.brew.sh`.
+
 ## [1.0.0] - 2026-12-01
 
 ### Stability
