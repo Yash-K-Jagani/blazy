@@ -334,6 +334,29 @@ impl ProviderRegistry {
                 if let Some(tpl) = cp.search.as_deref() {
                     if let Ok(out) = run_custom_template(cp.executable.as_deref(), tpl, Some(query), config.query_timeout_secs).await {
                         if out.success() {
+                            if cp.format.as_deref() == Some("json") {
+                                if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&out.stdout) {
+                                    for item in arr {
+                                        let id = item.get("id").or_else(|| item.get("name")).and_then(|v| v.as_str()).unwrap_or_default();
+                                        if id.is_empty() { continue; }
+                                        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or(id);
+                                        let ver = item.get("version").and_then(|v| v.as_str()).map(ToString::to_string);
+                                        let desc = item.get("description").and_then(|v| v.as_str()).map(|d| format!("[custom:{}] {d}", cp.name))
+                                            .unwrap_or_else(|| format!("[custom:{}]", cp.name));
+                                        let (exact_match, score) = score_match(id, name, query, 60);
+                                        candidates.push(PackageCandidate {
+                                            provider: ProviderId::Github,
+                                            id: id.to_string(),
+                                            name: name.to_string(),
+                                            version: ver,
+                                            description: Some(desc),
+                                            exact_match,
+                                            score,
+                                        });
+                                    }
+                                    continue;
+                                }
+                            }
                             for line in out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
                                 let mut cols = line.split_whitespace();
                                 if let Some(id) = cols.next() {
@@ -399,6 +422,22 @@ impl ProviderRegistry {
                 if let Some(tpl) = cp.list.as_deref() {
                     if let Ok(out) = run_custom_template(cp.executable.as_deref(), tpl, None, config.query_timeout_secs).await {
                         if out.success() {
+                            if cp.format.as_deref() == Some("json") {
+                                if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&out.stdout) {
+                                    for item in arr {
+                                        let id = item.get("id").or_else(|| item.get("name")).and_then(|v| v.as_str()).unwrap_or_default();
+                                        if id.is_empty() { continue; }
+                                        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or(id);
+                                        packages.push(InstalledPackage {
+                                            provider: ProviderId::Github,
+                                            id: format!("{}:{}", cp.name, id),
+                                            name: name.to_string(),
+                                            version: item.get("version").and_then(|v| v.as_str()).map(ToString::to_string),
+                                        });
+                                    }
+                                    continue;
+                                }
+                            }
                             for line in out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
                                 let mut cols = line.split_whitespace();
                                 if let Some(id) = cols.next() {
@@ -454,6 +493,23 @@ impl ProviderRegistry {
                 if let Some(tpl) = cp.outdated.as_deref() {
                     if let Ok(out) = run_custom_template(cp.executable.as_deref(), tpl, None, config.query_timeout_secs).await {
                         if out.success() {
+                            if cp.format.as_deref() == Some("json") {
+                                if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&out.stdout) {
+                                    for item in arr {
+                                        let id = item.get("id").or_else(|| item.get("name")).and_then(|v| v.as_str()).unwrap_or_default();
+                                        if id.is_empty() { continue; }
+                                        let name = item.get("name").and_then(|v| v.as_str()).unwrap_or(id);
+                                        outdated.push(OutdatedPackage {
+                                            provider: ProviderId::Github,
+                                            id: format!("{}:{}", cp.name, id),
+                                            name: name.to_string(),
+                                            current_version: item.get("current_version").or_else(|| item.get("version")).and_then(|v| v.as_str()).map(ToString::to_string),
+                                            latest_version: item.get("latest_version").or_else(|| item.get("latest")).and_then(|v| v.as_str()).map(ToString::to_string),
+                                        });
+                                    }
+                                    continue;
+                                }
+                            }
                             for line in out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
                                 let mut cols = line.split_whitespace();
                                 if let Some(id) = cols.next() {

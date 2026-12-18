@@ -299,6 +299,52 @@ fn tool_definitions() -> Value {
                 "required": ["target"],
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "audit_cve",
+            "description": "Query OSV.dev for known security vulnerabilities (CVEs) across installed language packages.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "providers": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional list of provider IDs"
+                    }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "lang_status",
+            "description": "Inspect installed programming language package managers and project manifests in the current workspace.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "lang_setup",
+            "description": "Plan or install dependencies for detected language manifests (Cargo.toml, package.json, pyproject.toml, etc.). Defaults to dry_run: true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "dry_run": { "type": "boolean", "description": "Defaults to true" }
+                },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "checkpoint_save",
+            "description": "Save a pinned environment checkpoint snapshot under ~/.config/blazy/checkpoints/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Optional checkpoint name" }
+                },
+                "additionalProperties": false
+            }
         }
     ])
 }
@@ -464,6 +510,78 @@ async fn call_tool(
                 "plan_error": plan_res.as_ref().err(),
             }))
         }
+        "audit_cve" => {
+            let filter = match parse_provider_list(args.get("providers")) {
+                Ok(f) => f,
+                Err(e) => return mcp_err(&e),
+            };
+            let (installed, warnings) = registry.list_all(&filter, config).await;
+            match crate::commands::run_cve_audit(&installed, config.query_timeout_secs).await {
+                Ok(findings) => mcp_ok(json!({
+                    "total_packages": installed.len(),
+                    "vulnerable_count": findings.len(),
+                    "findings": findings,
+                    "warnings": warnings,
+                })),
+                Err(e) => mcp_err(&e),
+            }
+        }
+        "lang_status" => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let steps = crate::runner::plan_project_setup(&cwd);
+            let statuses = registry.detect_fast_all();
+            let lang_managers: Vec<_> = statuses
+                .into_iter()
+                .filter(|s| s.category != crate::model::ProviderCategory::System || s.id == ProviderId::Vcpkg)
+                .collect();
+            mcp_ok(json!({
+                "project_dir": cwd.display().to_string(),
+                "language_managers": lang_managers,
+                "project_setup_steps": steps,
+            }))
+        }
+        "lang_setup" => {
+            let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let steps = crate::runner::plan_project_setup(&cwd);
+            if dry_run {
+                return mcp_ok(json!({ "dry_run": true, "steps": steps }));
+            }
+            let mut results = Vec::new();
+            for s in &steps {
+                if !s.available {
+                    results.push(json!({ "provider": s.provider, "marker": s.marker, "success": false, "error": "toolchain missing on PATH" }));
+                    continue;
+                }
+                match crate::providers::exec::run_command(&s.command, &s.args, config.action_timeout_secs).await {
+                    Ok(out) => results.push(json!({ "provider": s.provider, "marker": s.marker, "success": out.success(), "duration_ms": out.duration_ms })),
+                    Err(e) => results.push(json!({ "provider": s.provider, "marker": s.marker, "success": false, "error": e })),
+                }
+            }
+            mcp_ok(json!({ "dry_run": false, "steps": results }))
+        }
+        "checkpoint_save" => {
+            let name = args.get("name").and_then(|v| v.as_str()).map(ToString::to_string);
+            let dir = BlazyConfig::global_config_path()
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."))
+                .join("checkpoints");
+            let _ = std::fs::create_dir_all(&dir);
+            let stamp = name.unwrap_or_else(|| {
+                let secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                format!("checkpoint-{secs}")
+            });
+            let path = dir.join(format!("{stamp}.toml"));
+            let (installed, _) = registry.list_all(&[], config).await;
+            let manifest = crate::manifest::Manifest::from_installed_opts(&installed, true, false);
+            match manifest.save(&path) {
+                Ok(()) => mcp_ok(json!({ "name": stamp, "file": path.display().to_string(), "package_count": installed.len() })),
+                Err(e) => mcp_err(&e),
+            }
+        }
         other => mcp_err(&format!("unknown tool '{other}'")),
     }
 }
@@ -570,6 +688,6 @@ mod tests {
 
         let tools = handle_request(json!(2), "tools/list", json!({}), &registry, &config, &mut cache).await;
         let arr = tools.result.unwrap()["tools"].as_array().unwrap().clone();
-        assert_eq!(arr.len(), 9);
+        assert_eq!(arr.len(), 13);
     }
 }

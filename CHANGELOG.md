@@ -2,6 +2,13 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [1.4.0] - 2026-12-18
+
+### Added
+- **13-Tool MCP Server (`blazy mcp`):** Added `audit_cve`, `lang_status`, `lang_setup` (defaults to `dry_run: true`), and `checkpoint_save` tools.
+- **Opt-In Full-Screen TUI (`--features tui`):** Added a `ratatui` + `crossterm` dashboard behind the optional `tui` Cargo feature (`cargo install blazy --features tui`), keeping the default binary minimal.
+- **JSON Mode for `[[custom_providers]]`:** Added `format = "json"` to `CustomProviderConfig` for structured `search`, `list`, and `outdated` output.
+
 ## [1.3.0] - 2026-12-18
 
 ### Added

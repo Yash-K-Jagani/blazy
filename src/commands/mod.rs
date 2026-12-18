@@ -1,5 +1,7 @@
 mod cve;
 mod ops;
+#[cfg(feature = "tui")]
+mod tui;
 pub use cve::*;
 pub use ops::*;
 
@@ -712,6 +714,18 @@ pub async fn run_sync(
 }
 
 pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistry) -> ExitCode {
+    #[cfg(feature = "tui")]
+    {
+        return tui::run_ratatui_dashboard(config, registry).await;
+    }
+    #[cfg(not(feature = "tui"))]
+    {
+        run_interactive_ui_menu(config, registry).await
+    }
+}
+
+#[cfg(not(feature = "tui"))]
+async fn run_interactive_ui_menu(config: &BlazyConfig, registry: &ProviderRegistry) -> ExitCode {
     loop {
         println!("\n=== blazy interactive dashboard ===");
         println!("  [1] Doctor (environment & providers)");

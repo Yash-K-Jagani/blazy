@@ -28,6 +28,9 @@ pub struct CustomProviderConfig {
     /// Check outdated packages command template.
     #[serde(default)]
     pub outdated: Option<String>,
+    /// Output format for search/list/outdated (`"text"` default, or `"json"`).
+    #[serde(default)]
+    pub format: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
