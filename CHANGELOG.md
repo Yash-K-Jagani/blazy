@@ -2,6 +2,15 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [1.2.0] - 2026-12-18
+
+### Added
+- **Live Progress Bar (`ProgressBar`):** Added `[#####-----] N/M (%)` loading & progress bars for `blazy update *` and `blazy sync` on interactive terminals.
+- **Instant Status Cache (`blazy cache warm|status|clear` + `--cached`):** Cache `doctor` and `outdated` snapshots to `~/.config/blazy/status_cache.json` for sub-30ms `--cached` queries.
+- **Enterprise Policy (`blazy-policy.toml`) & Extended `[[custom_providers]]`:** Enforce `denied_providers`, `allowed_providers`, and `block_elevation` org-wide; added `search`, `list`, and `outdated` template fields to `CustomProviderConfig`.
+- **Upgraded `blazy ui` Dashboard:** Interactive selective outdated updates (`a` or item index), language toolchains (`[6]`), and live CVE scan (`[7]`).
+- **Web Catalog & Stack Builder (`web/index.html`):** Zero-dependency `blazy.dev` web UI for searching 4,200+ tools and generating `blazy.toml` stacks.
+
 ## [1.1.1] - 2026-12-15
 
 ### Added

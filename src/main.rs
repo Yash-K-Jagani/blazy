@@ -51,16 +51,30 @@ async fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Commands::Doctor { check } => {
-            let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Probing 34 package managers");
-            let statuses = registry.detect_all().await;
-            spinner.finish().await;
+        Commands::Doctor { check, cached } => {
+            let mut warnings = config_warnings;
+            let statuses = if cached {
+                if let Some(c) = commands::StatusCache::load() {
+                    c.doctor
+                } else {
+                    warnings.push("status cache not found; running live doctor probe".to_string());
+                    let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Probing 34 package managers");
+                    let s = registry.detect_all().await;
+                    spinner.finish().await;
+                    s
+                }
+            } else {
+                let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Probing 34 package managers");
+                let s = registry.detect_all().await;
+                spinner.finish().await;
+                s
+            };
             let any_available = statuses.iter().any(|s| s.available);
             let mut has_shadowing = false;
             if cli.json {
-                print_json_ok(statuses, config_warnings);
+                print_json_ok(statuses, warnings);
             } else {
-                print_doctor_human(&statuses, &config_warnings);
+                print_doctor_human(&statuses, &warnings);
                 if !any_available {
                     println!("\nFix: No package managers found. Run `blazy bootstrap scoop` (Windows) or `blazy bootstrap brew` (macOS/Linux).");
                 }
@@ -847,10 +861,27 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                 .await
             }
         }
-        Commands::Outdated { r#in, filter } => {
-            let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Checking for outdated packages");
-            let (mut outdated, mut warnings) = registry.outdated_all(&r#in, &config).await;
-            spinner.finish().await;
+        Commands::Outdated { r#in, filter, cached } => {
+            let (mut outdated, mut warnings) = if cached {
+                if let Some(c) = commands::StatusCache::load() {
+                    let list = if r#in.is_empty() {
+                        c.outdated
+                    } else {
+                        c.outdated.into_iter().filter(|p| r#in.contains(&p.provider)).collect()
+                    };
+                    (list, Vec::new())
+                } else {
+                    let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Checking for outdated packages");
+                    let res = registry.outdated_all(&r#in, &config).await;
+                    spinner.finish().await;
+                    res
+                }
+            } else {
+                let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Checking for outdated packages");
+                let res = registry.outdated_all(&r#in, &config).await;
+                spinner.finish().await;
+                res
+            };
             if let Some(pat) = filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 outdated.retain(|p| {
                     providers::contains_ascii_ci(&p.name, pat)
@@ -1058,6 +1089,9 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                 &registry,
             )
             .await
+        }
+        Commands::Cache { action } => {
+            commands::run_cache_command(action, cli.json, &config, config_warnings, &registry).await
         }
     }
 }

@@ -47,6 +47,10 @@ pub enum Commands {
         /// Exit with non-zero code if no package managers are available or PATH shadowing is detected
         #[arg(long)]
         check: bool,
+
+        /// Return cached status from `~/.config/blazy/status_cache.json` when available (<30ms)
+        #[arg(long)]
+        cached: bool,
     },
 
     /// Search for a package across available providers
@@ -135,6 +139,10 @@ pub enum Commands {
         /// Filter outdated packages by case-insensitive substring (name or id)
         #[arg(long, short = 'f')]
         filter: Option<String>,
+
+        /// Return cached outdated packages from `~/.config/blazy/status_cache.json` when available
+        #[arg(long)]
+        cached: bool,
     },
 
     /// List installed packages across providers
@@ -387,8 +395,24 @@ pub enum Commands {
         action: CheckpointAction,
     },
 
+    /// Manage local status/outdated cache for instant (<30ms) queries
+    Cache {
+        #[command(subcommand)]
+        action: CacheAction,
+    },
+
     /// Start the Model Context Protocol (MCP) stdio server for AI agents
     Mcp,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CacheAction {
+    /// Probe all providers and outdated packages and save to status_cache.json
+    Warm,
+    /// Show cache path, age, and entry counts
+    Status,
+    /// Clear the local status cache
+    Clear,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

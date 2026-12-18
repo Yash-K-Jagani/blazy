@@ -19,6 +19,46 @@ pub struct CustomProviderConfig {
     /// Update command template with `{pkg}` placeholder.
     #[serde(default)]
     pub update: Option<String>,
+    /// Search command template with `{query}` placeholder.
+    #[serde(default)]
+    pub search: Option<String>,
+    /// List installed packages command template.
+    #[serde(default)]
+    pub list: Option<String>,
+    /// Check outdated packages command template.
+    #[serde(default)]
+    pub outdated: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyConfig {
+    /// Providers blocked by org/team policy.
+    pub denied_providers: Vec<ProviderId>,
+    /// If non-empty, only these providers are permitted.
+    pub allowed_providers: Vec<ProviderId>,
+    /// Force-disable elevation even if user config allows it.
+    pub block_elevation: bool,
+}
+
+impl PolicyConfig {
+    pub fn apply_to(&self, cfg: &mut BlazyConfig) {
+        for p in &self.denied_providers {
+            if !cfg.denied_providers.contains(p) {
+                cfg.denied_providers.push(*p);
+            }
+        }
+        if !self.allowed_providers.is_empty() {
+            for p in ProviderId::ALL {
+                if !self.allowed_providers.contains(&p) && !cfg.denied_providers.contains(&p) {
+                    cfg.denied_providers.push(p);
+                }
+            }
+        }
+        if self.block_elevation {
+            cfg.allow_elevation = false;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -102,11 +142,17 @@ impl BlazyConfig {
 
     pub fn load_with_source() -> ((Self, Vec<String>), Option<PathBuf>) {
         let mut warnings = Vec::new();
+        let mut chosen_cfg = None;
+        let mut chosen_src = None;
         for path in Self::candidate_paths() {
             if path.exists() {
                 match std::fs::read_to_string(&path) {
                     Ok(raw) => match toml::from_str::<BlazyConfig>(&raw) {
-                        Ok(cfg) => return ((cfg, warnings), Some(path)),
+                        Ok(cfg) => {
+                            chosen_cfg = Some(cfg);
+                            chosen_src = Some(path);
+                            break;
+                        }
                         Err(err) => warnings.push(format!(
                             "Failed to parse config at {}: {err}; using defaults",
                             path.display()
@@ -119,7 +165,34 @@ impl BlazyConfig {
                 }
             }
         }
-        ((Self::default(), warnings), None)
+        let mut cfg = chosen_cfg.unwrap_or_default();
+        for ppath in Self::policy_paths() {
+            if ppath.exists() {
+                if let Ok(raw) = std::fs::read_to_string(&ppath) {
+                    match toml::from_str::<PolicyConfig>(&raw) {
+                        Ok(pol) => pol.apply_to(&mut cfg),
+                        Err(err) => warnings.push(format!(
+                            "Failed to parse policy at {}: {err}",
+                            ppath.display()
+                        )),
+                    }
+                }
+            }
+        }
+        ((cfg, warnings), chosen_src)
+    }
+
+    fn policy_paths() -> Vec<PathBuf> {
+        let mut paths = vec![PathBuf::from("blazy-policy.toml")];
+        if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+            paths.push(
+                PathBuf::from(home)
+                    .join(".config")
+                    .join("blazy")
+                    .join("blazy-policy.toml"),
+            );
+        }
+        paths
     }
 
     pub fn global_config_path() -> PathBuf {
@@ -194,5 +267,19 @@ install = "company pkg install {pkg}"
         assert_eq!(cfg.custom_providers.len(), 1);
         assert_eq!(cfg.custom_providers[0].name, "company-cli");
         assert_eq!(cfg.custom_providers[0].executable.as_deref(), Some("company"));
+    }
+
+    #[test]
+    fn enforces_policy_overrides() {
+        let mut cfg = BlazyConfig::default();
+        cfg.allow_elevation = true;
+        let pol = PolicyConfig {
+            denied_providers: vec![ProviderId::Choco],
+            allowed_providers: Vec::new(),
+            block_elevation: true,
+        };
+        pol.apply_to(&mut cfg);
+        assert!(cfg.is_denied(ProviderId::Choco));
+        assert!(!cfg.allow_elevation);
     }
 }

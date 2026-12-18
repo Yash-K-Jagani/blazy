@@ -75,6 +75,54 @@ impl Drop for Spinner {
     }
 }
 
+pub struct ProgressBar {
+    enabled: bool,
+    total: usize,
+    label: &'static str,
+}
+
+impl ProgressBar {
+    pub fn new(enabled: bool, total: usize, label: &'static str) -> Self {
+        Self {
+            enabled: enabled && total > 0 && !is_quiet() && std::io::stderr().is_terminal(),
+            total,
+            label,
+        }
+    }
+
+    pub fn render(&self, current: usize, detail: &str) {
+        if !self.enabled {
+            return;
+        }
+        use std::io::Write;
+        const WIDTH: usize = 20;
+        let clamped = current.min(self.total);
+        let filled = (clamped * WIDTH) / self.total.max(1);
+        let empty = WIDTH - filled;
+        let pct = (clamped * 100) / self.total.max(1);
+        eprint!(
+            "\r{} [{}{}] {}/{} ({}%) {}",
+            self.label,
+            "#".repeat(filled),
+            "-".repeat(empty),
+            clamped,
+            self.total,
+            pct,
+            truncate(detail, 24)
+        );
+        let _ = std::io::stderr().flush();
+    }
+
+    pub fn clear(&self) {
+        if !self.enabled {
+            return;
+        }
+        use std::io::Write;
+        eprint!("\r{}\r", " ".repeat(76));
+        let _ = std::io::stderr().flush();
+    }
+}
+
 pub fn print_json_ok<T: Serialize>(data: T, warnings: Vec<String>) {
     let env = ApiEnvelope::success(data, warnings);
     println!(

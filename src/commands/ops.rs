@@ -487,3 +487,130 @@ pub async fn run_lang_command(
         }
     }
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StatusCache {
+    pub updated_at_epoch_secs: u64,
+    pub doctor: Vec<crate::model::ProviderStatus>,
+    pub outdated: Vec<crate::model::OutdatedPackage>,
+}
+
+impl StatusCache {
+    pub fn path() -> std::path::PathBuf {
+        BlazyConfig::global_config_path()
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join("status_cache.json")
+    }
+
+    pub fn load() -> Option<Self> {
+        let p = Self::path();
+        let raw = std::fs::read_to_string(p).ok()?;
+        serde_json::from_str(&raw).ok()
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let p = Self::path();
+        if let Some(parent) = p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let raw = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(&p, raw).map_err(|e| format!("failed to write {}: {e}", p.display()))
+    }
+}
+
+pub async fn run_cache_command(
+    action: crate::cli::CacheAction,
+    json_mode: bool,
+    config: &BlazyConfig,
+    warnings: Vec<String>,
+    registry: &ProviderRegistry,
+) -> ExitCode {
+    use crate::cli::CacheAction;
+    let cache_path = StatusCache::path();
+
+    match action {
+        CacheAction::Warm => {
+            let spinner = crate::output::Spinner::start(!json_mode, "Warming doctor & outdated cache");
+            let (doctor, (outdated, _)) = tokio::join!(
+                registry.detect_all(),
+                registry.outdated_all(&[], config)
+            );
+            spinner.finish().await;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let cache = StatusCache {
+                updated_at_epoch_secs: now,
+                doctor,
+                outdated,
+            };
+            match cache.save() {
+                Ok(()) => {
+                    if json_mode {
+                        print_json_ok(
+                            serde_json::json!({
+                                "file": cache_path.display().to_string(),
+                                "providers": cache.doctor.len(),
+                                "outdated": cache.outdated.len()
+                            }),
+                            warnings,
+                        );
+                    } else {
+                        println!(
+                            "Warmed cache ({} providers, {} outdated) at {}",
+                            cache.doctor.len(),
+                            cache.outdated.len(),
+                            cache_path.display()
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    emit_error(json_mode, "CACHE_WRITE_FAILED", &err, None);
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        CacheAction::Status => {
+            let loaded = StatusCache::load();
+            if json_mode {
+                print_json_ok(
+                    serde_json::json!({
+                        "file": cache_path.display().to_string(),
+                        "exists": loaded.is_some(),
+                        "updated_at_epoch_secs": loaded.as_ref().map(|c| c.updated_at_epoch_secs),
+                        "providers": loaded.as_ref().map(|c| c.doctor.len()),
+                        "outdated": loaded.as_ref().map(|c| c.outdated.len()),
+                    }),
+                    warnings,
+                );
+            } else if let Some(c) = loaded {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let age = now.saturating_sub(c.updated_at_epoch_secs);
+                println!("Cache file: {}", cache_path.display());
+                println!("Age:        {age}s");
+                println!("Providers:  {}", c.doctor.len());
+                println!("Outdated:   {}", c.outdated.len());
+            } else {
+                println!("Cache empty ({}). Run `blazy cache warm` to populate.", cache_path.display());
+            }
+            ExitCode::SUCCESS
+        }
+        CacheAction::Clear => {
+            if cache_path.exists() {
+                let _ = std::fs::remove_file(&cache_path);
+            }
+            if json_mode {
+                print_json_ok(serde_json::json!({ "cleared": true }), warnings);
+            } else {
+                println!("Cleared cache at {}", cache_path.display());
+            }
+            ExitCode::SUCCESS
+        }
+    }
+}

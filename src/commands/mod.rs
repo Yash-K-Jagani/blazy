@@ -98,7 +98,10 @@ pub async fn run_update_all(
         }
     } else {
         // Execute independent provider updates concurrently for speed
-        let mut spinner = Some(crate::output::Spinner::start(!json && !ndjson, "Updating providers concurrently"));
+        let total = plans.len();
+        let bar = crate::output::ProgressBar::new(!json && !ndjson, total, "Updating");
+        bar.render(0, "starting...");
+        let mut completed = 0usize;
         let mut set = tokio::task::JoinSet::new();
         for plan in plans {
             let cfg = config.clone();
@@ -106,9 +109,8 @@ pub async fn run_update_all(
             set.spawn(async move { reg.execute_plan(plan, &cfg, allow_elevation).await });
         }
         while let Some(joined) = set.join_next().await {
-            if let Some(s) = spinner.take() {
-                s.finish().await;
-            }
+            completed += 1;
+            bar.clear();
             match joined {
                 Ok(Ok(res)) => {
                     if !res.success {
@@ -117,12 +119,19 @@ pub async fn run_update_all(
                     if !json {
                         print_result_human(&res);
                     }
+                    let label = res.plan.provider_label().to_string();
                     results.push(res);
+                    if completed < total {
+                        bar.render(completed, &label);
+                    }
                 }
                 Ok(Err(err)) => {
                     all_ok = false;
                     if !json {
                         eprintln!("error: {err}");
+                    }
+                    if completed < total {
+                        bar.render(completed, "error");
                     }
                 }
                 Err(err) => {
@@ -130,9 +139,13 @@ pub async fn run_update_all(
                     if !json {
                         eprintln!("error: update task failed: {err}");
                     }
+                    if completed < total {
+                        bar.render(completed, "failed");
+                    }
                 }
             }
         }
+        bar.clear();
     }
 
     if json {
@@ -632,6 +645,11 @@ pub async fn run_sync(
         by_provider.entry(plan.provider).or_default().push(plan);
     }
 
+    let total_plans: usize = by_provider.values().map(|v| v.len()).sum();
+    let bar = crate::output::ProgressBar::new(!json, total_plans, "Syncing");
+    bar.render(0, "starting...");
+    let mut completed = 0usize;
+
     let mut set = tokio::task::JoinSet::new();
     for (_pid, provider_plans) in by_provider {
         let cfg = config.clone();
@@ -651,6 +669,8 @@ pub async fn run_sync(
         match joined {
             Ok(batch) => {
                 for item in batch {
+                    completed += 1;
+                    bar.clear();
                     match item {
                         Ok(res) => {
                             if !res.success {
@@ -659,7 +679,11 @@ pub async fn run_sync(
                             if !json {
                                 print_result_human(&res);
                             }
+                            let detail = res.plan.target.clone();
                             results.push(res);
+                            if completed < total_plans {
+                                bar.render(completed, &detail);
+                            }
                         }
                         Err(err) => {
                             emit_error(json, "SYNC_EXEC_FAILED", &err, suggest_remediation(&err));
@@ -669,11 +693,13 @@ pub async fn run_sync(
                 }
             }
             Err(err) => {
+                bar.clear();
                 emit_error(json, "SYNC_EXEC_FAILED", &err.to_string(), None);
                 return ExitCode::FAILURE;
             }
         }
     }
+    bar.clear();
 
     if json {
         print_json_ok(serde_json::json!({ "in_sync": all_ok, "results": results }), warnings);
@@ -689,10 +715,12 @@ pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistr
     loop {
         println!("\n=== blazy interactive dashboard ===");
         println!("  [1] Doctor (environment & providers)");
-        println!("  [2] Check Outdated packages");
+        println!("  [2] Check Outdated & Update");
         println!("  [3] Audit Cross-Provider Duplicates");
         println!("  [4] Search & Plan Install");
         println!("  [5] Sync blazy.toml (dry-run)");
+        println!("  [6] Language Toolchains & Project Setup");
+        println!("  [7] CVE Security Scan (OSV.dev)");
         println!("  [q] Quit");
         print!("\nChoose an option: ");
         let _ = io::stdout().flush();
@@ -710,6 +738,22 @@ pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistr
             "2" => {
                 let (outdated, warnings) = registry.outdated_all(&[], config).await;
                 crate::output::print_outdated_human(&outdated, &warnings);
+                if !outdated.is_empty() {
+                    print!("\nEnter [a] to update all, a number to update one, or Enter to skip: ");
+                    let _ = io::stdout().flush();
+                    let mut pick = String::new();
+                    if io::stdin().read_line(&mut pick).is_ok() {
+                        let p = pick.trim().to_ascii_lowercase();
+                        if p == "a" {
+                            let _ = run_update_all(None, false, false, false, true, false, config, vec![], registry).await;
+                        } else if let Ok(idx) = p.parse::<usize>() {
+                            if let Some(item) = idx.checked_sub(1).and_then(|i| outdated.get(i)) {
+                                let target = format!("{}:{}", item.provider.as_str(), item.id);
+                                let _ = run_mutating_action(ActionKind::Update, &target, Some(item.provider), false, false, false, true, false, config, vec![], registry).await;
+                            }
+                        }
+                    }
+                }
             }
             "3" => {
                 let (installed, _) = registry.list_all(&[], config).await;
@@ -738,6 +782,23 @@ pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistr
             }
             "5" => {
                 let _ = run_sync("blazy.toml", true, false, false, false, false, config, vec![], registry).await;
+            }
+            "6" => {
+                let _ = run_lang_command(None, false, config, vec![], registry).await;
+            }
+            "7" => {
+                let (installed, _) = registry.list_all(&[], config).await;
+                match run_cve_audit(&installed, config.query_timeout_secs).await {
+                    Ok(findings) if findings.is_empty() => {
+                        println!("CVE audit clean: 0 known vulnerabilities across {} packages.", installed.len());
+                    }
+                    Ok(findings) => {
+                        for f in findings {
+                            println!("  - {}:{}@{} -> {} (fix: {})", f.provider, f.package, f.version, f.vuln_ids.join(", "), f.fix_command);
+                        }
+                    }
+                    Err(err) => eprintln!("CVE audit error: {err}"),
+                }
             }
             "q" | "quit" | "exit" => break,
             _ => println!("Unknown option."),

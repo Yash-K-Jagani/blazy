@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>blazy — Universal Package Manager & Stack Builder</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #121826;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #f97316;
+      --accent-soft: rgba(249, 115, 22, 0.14);
+      --green: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 28px; }
+    h1 { margin: 0; font-size: 2rem; letter-spacing: -0.02em; }
+    h1 span { color: var(--accent); }
+    .sub { color: var(--muted); margin: 4px 0 0; }
+    .pill {
+      display: inline-block; padding: 6px 12px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent); font-size: 0.85rem; font-weight: 600;
+    }
+    .grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px;
+    }
+    input[type="search"] {
+      width: 100%; padding: 12px 14px; border-radius: 10px;
+      border: 1px solid var(--border); background: #090d14; color: var(--text);
+      font-size: 1rem; outline: none;
+    }
+    input[type="search"]:focus { border-color: var(--accent); }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+    button {
+      cursor: pointer; border: 1px solid var(--border); background: #0f1623;
+      color: var(--text); padding: 7px 12px; border-radius: 8px; font-size: 0.85rem;
+    }
+    button:hover { border-color: var(--accent); color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #0b0f17; font-weight: 700; }
+    .results { max-height: 520px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+    .item {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: #0e1420;
+    }
+    .item-title { font-weight: 600; }
+    .item-meta { font-size: 0.82rem; color: var(--muted); }
+    pre {
+      background: #090d14; border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; overflow-x: auto; font-size: 0.85rem; color: #cbd5e1;
+    }
+    .status { font-size: 0.85rem; color: var(--green); min-height: 20px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1><span>blazy</span>.dev — Catalog & Stack Builder</h1>
+        <p class="sub">Search 4,200+ tools across 34 OS &amp; language package managers and export a reproducible <code>blazy.toml</code>.</p>
+      </div>
+      <span class="pill" id="countPill">Loading catalog…</span>
+    </header>
+
+    <div class="grid">
+      <section class="panel">
+        <input id="search" type="search" placeholder="Search tools (e.g. ripgrep, kubectl, ruff, docker, bun)..." />
+        <div class="presets">
+          <button onclick="applyPreset('minimal')">Minimal</button>
+          <button onclick="applyPreset('rust')">Rust</button>
+          <button onclick="applyPreset('python')">Python / AI</button>
+          <button onclick="applyPreset('web')">Web</button>
+          <button onclick="applyPreset('devops')">DevOps</button>
+          <button onclick="clearStack()">Clear</button>
+        </div>
+        <div class="results" id="results"></div>
+      </section>
+
+      <aside class="panel">
+        <h3 style="margin-top:0">Your <code>blazy.toml</code> Stack</h3>
+        <pre id="tomlOut">tools = ["ripgrep", "fd", "jq"]</pre>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="primary" onclick="copyText('tomlOut')">Copy blazy.toml</button>
+          <button onclick="copyText('cmdOut')">Copy Install Command</button>
+        </div>
+        <pre id="cmdOut" style="margin-top:12px;">blazy sync --yes</pre>
+        <div class="status" id="status"></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const PRESETS = {
+      minimal: ["ripgrep", "fd", "jq"],
+      rust: ["rust", "just", "ripgrep", "fd", "bat", "hyperfine", "tokei"],
+      python: ["python", "uv", "ruff", "ripgrep", "jq"],
+      web: ["nodejs", "pnpm", "bun", "typescript", "ripgrep", "jq"],
+      devops: ["docker", "kubectl", "terraform", "helm", "gh", "jq", "yq", "lazygit"]
+    };
+    let catalog = [];
+    let selected = new Set(PRESETS.minimal);
+
+    async function loadCatalog() {
+      const urls = [
+        "../catalog.json",
+        "https://raw.githubusercontent.com/Yash-K-Jagani/blazy/main/catalog.json"
+      ];
+      for (const u of urls) {
+        try {
+          const res = await fetch(u);
+          if (res.ok) {
+            catalog = await res.json();
+            break;
+          }
+        } catch {}
+      }
+      document.getElementById("countPill").textContent = `${catalog.length.toLocaleString()} tools indexed`;
+      renderResults();
+      renderStack();
+    }
+
+    function renderResults() {
+      const q = document.getElementById("search").value.trim().toLowerCase();
+      const filtered = catalog.filter(e =>
+        !q ||
+        e.canonical.toLowerCase().includes(q) ||
+        (e.summary || "").toLowerCase().includes(q) ||
+        (e.aliases || []).some(a => a.toLowerCase().includes(q))
+      ).slice(0, 60);
+
+      const el = document.getElementById("results");
+      el.innerHTML = filtered.map(e => {
+        const provs = (e.mappings || []).map(m => m.provider).join(", ");
+        const added = selected.has(e.canonical);
+        return `<div class="item">
+          <div>
+            <div class="item-title">${e.canonical}</div>
+            <div class="item-meta">${e.summary || ""} · <em>${provs}</em></div>
+          </div>
+          <button onclick="toggleTool('${e.canonical.replace(/'/g, "\\'")}')">${added ? "Remove" : "+ Add"}</button>
+        </div>`;
+      }).join("");
+    }
+
+    function toggleTool(name) {
+      if (selected.has(name)) selected.delete(name); else selected.add(name);
+      renderResults();
+      renderStack();
+    }
+
+    function applyPreset(key) {
+      selected = new Set(PRESETS[key] || []);
+      renderResults();
+      renderStack();
+    }
+
+    function clearStack() {
+      selected.clear();
+      renderResults();
+      renderStack();
+    }
+
+    function renderStack() {
+      const list = Array.from(selected);
+      document.getElementById("tomlOut").textContent = `tools = ${JSON.stringify(list, null, 2)}`;
+      document.getElementById("cmdOut").textContent = list.length
+        ? `blazy init --force && blazy sync --yes\n# Or individually:\n${list.map(t => `blazy install ${t}`).join("\n")}`
+        : "# Select tools from the left to build your stack";
+    }
+
+    function copyText(id) {
+      navigator.clipboard.writeText(document.getElementById(id).textContent);
+      document.getElementById("status").textContent = "Copied to clipboard!";
+      setTimeout(() => document.getElementById("status").textContent = "", 2000);
+    }
+
+    document.getElementById("search").addEventListener("input", renderResults);
+    loadCatalog();
+  </script>
+</body>
+</html>
