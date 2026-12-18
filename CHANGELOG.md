@@ -2,6 +2,16 @@
 
 All notable changes to `blazy` are documented in this file.
 
+## [1.3.0] - 2026-12-18
+
+### Added
+- **Unix GitHub Release Progress Bar & SHA256 Verification:** `github:` installs on Linux/macOS now show `curl -fL#` download progress and verify `SHA256SUMS` when published (matching Windows), plus spinner on `blazy catalog update`.
+- **Full `[[custom_providers]]` Execution:** Custom providers in `config.toml` now execute during `blazy search`, `blazy list`, and `blazy outdated` in addition to `install`/`uninstall`/`update`.
+- **Auto-Activating Shell Hook (`blazy shell-hook <pwsh|bash|zsh>`):** Generates `cd`/prompt hooks that auto-run `blazy env` in project directories.
+- **Natural-Language Planner (`blazy ask "<prompt>" [--dry-run]`):** Matches natural-language tool requests against the 4,208-tool catalog and generates/runs `ExecutionPlan`s.
+- **1-Command Machine Setup (`blazy setup <gist-or-file> [--dry-run]`):** Pulls a Gist (or local `blazy.toml`) and runs `blazy sync` in one step.
+- **Upgraded `blazy ui`:** Added `[8] Ask Natural Language` and `[9] Warm Status Cache`.
+
 ## [1.2.0] - 2026-12-18
 
 ### Added

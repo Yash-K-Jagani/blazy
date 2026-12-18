@@ -350,6 +350,34 @@ pub enum Commands {
         shell: Option<EnvShell>,
     },
 
+    /// Emit an auto-activating shell hook (`cd` / prompt) for `blazy env`
+    #[command(name = "shell-hook")]
+    ShellHook {
+        /// Target shell syntax
+        #[arg(value_enum)]
+        shell: EnvShell,
+    },
+
+    /// Translate a natural-language request into a blazy install plan
+    Ask {
+        /// Natural-language description (e.g. "fast grep tool and python linter")
+        prompt: String,
+
+        /// Preview matched tools & plans without installing
+        #[arg(long)]
+        dry_run: bool,
+    },
+
+    /// One-command machine setup from a local blazy.toml or GitHub Gist ID/URL
+    Setup {
+        /// Local blazy.toml path or GitHub Gist ID/URL
+        source: String,
+
+        /// Preview the setup plan without applying changes
+        #[arg(long)]
+        dry_run: bool,
+    },
+
     /// Open an interactive terminal dashboard for doctor, outdated, audit, search, and sync
     Ui,
 

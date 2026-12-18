@@ -721,6 +721,8 @@ pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistr
         println!("  [5] Sync blazy.toml (dry-run)");
         println!("  [6] Language Toolchains & Project Setup");
         println!("  [7] CVE Security Scan (OSV.dev)");
+        println!("  [8] Ask Natural Language (`blazy ask`)");
+        println!("  [9] Warm Status Cache (`blazy cache warm`)");
         println!("  [q] Quit");
         print!("\nChoose an option: ");
         let _ = io::stdout().flush();
@@ -799,6 +801,20 @@ pub async fn run_interactive_ui(config: &BlazyConfig, registry: &ProviderRegistr
                     }
                     Err(err) => eprintln!("CVE audit error: {err}"),
                 }
+            }
+            "8" => {
+                print!("Describe what you want to install: ");
+                let _ = io::stdout().flush();
+                let mut q = String::new();
+                if io::stdin().read_line(&mut q).is_ok() {
+                    let q = q.trim();
+                    if !q.is_empty() {
+                        let _ = run_ask_command(q, false, false, false, config, vec![], registry).await;
+                    }
+                }
+            }
+            "9" => {
+                let _ = run_cache_command(crate::cli::CacheAction::Warm, false, config, vec![], registry).await;
             }
             "q" | "quit" | "exit" => break,
             _ => println!("Unknown option."),
@@ -1093,6 +1109,12 @@ mod tests {
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].vuln_ids, vec!["GHSA-1234-5678", "RUSTSEC-2023-0001"]);
         assert_eq!(findings[0].fix_command, "blazy update cargo:openssl");
+    }
+
+    #[test]
+    fn matches_catalog_tools_from_natural_language() {
+        let hits = match_catalog_from_prompt("install a fast grep tool like ripgrep");
+        assert!(hits.contains(&"ripgrep".to_string()));
     }
 }
 

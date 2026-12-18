@@ -614,3 +614,166 @@ pub async fn run_cache_command(
         }
     }
 }
+
+pub fn match_catalog_from_prompt(prompt: &str) -> Vec<String> {
+    let lower = prompt.to_ascii_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .filter(|t| t.len() >= 2)
+        .collect();
+
+    let stop = ["install", "setup", "set", "want", "need", "with", "and", "for", "the", "tool", "tools", "fast", "best", "please", "without", "admin"];
+    let mut scored: Vec<(usize, String)> = Vec::new();
+
+    for entry in catalog::all_entries() {
+        let mut score = 0usize;
+        let can_l = entry.canonical.to_ascii_lowercase();
+        let sum_l = entry.summary.to_ascii_lowercase();
+
+        for tok in &tokens {
+            if stop.contains(tok) {
+                continue;
+            }
+            if can_l == *tok || entry.aliases.iter().any(|a| a.eq_ignore_ascii_case(tok)) {
+                score += 100;
+            } else if can_l.contains(tok) {
+                score += 25;
+            } else if sum_l.split_whitespace().any(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()) == *tok) {
+                score += 15;
+            }
+        }
+        if score >= 15 {
+            scored.push((score, entry.canonical.clone()));
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().take(6).map(|(_, name)| name).collect()
+}
+
+pub async fn run_ask_command(
+    prompt: &str,
+    dry_run: bool,
+    json_mode: bool,
+    yes: bool,
+    config: &BlazyConfig,
+    warnings: Vec<String>,
+    registry: &ProviderRegistry,
+) -> ExitCode {
+    let matched = match_catalog_from_prompt(prompt);
+    if matched.is_empty() {
+        emit_error(
+            json_mode,
+            "NO_TOOLS_MATCHED",
+            &format!("Could not match any catalog tools for '{prompt}'."),
+            Some("Try mentioning tool names or keywords like 'grep', 'python', 'linter', 'docker', 'rust', or 'json'.".to_string()),
+        );
+        return ExitCode::FAILURE;
+    }
+
+    let mut plans = Vec::new();
+    for tool in &matched {
+        if let Ok((plan, _)) = registry
+            .resolve_and_plan(crate::model::ActionKind::Add, tool, None, config)
+            .await
+        {
+            plans.push(plan);
+        }
+    }
+
+    if dry_run || (!yes && !json_mode && !crate::output::stdin_is_tty()) {
+        if json_mode {
+            print_json_ok(
+                serde_json::json!({ "prompt": prompt, "matched_tools": matched, "plans": plans }),
+                warnings,
+            );
+        } else {
+            println!("Matched tools for \"{prompt}\": {}", matched.join(", "));
+            for p in &plans {
+                println!("  - {}:{} -> {}", p.provider_label(), p.target, p.command_line());
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
+
+    if !json_mode && !yes {
+        println!("Matched tools for \"{prompt}\": {}", matched.join(", "));
+        for p in &plans {
+            println!("  - {}:{} -> {}", p.provider_label(), p.target, p.command_line());
+        }
+        if !super::confirm_prompt("\nInstall these tools? [y/N]: ") {
+            println!("Aborted.");
+            return ExitCode::SUCCESS;
+        }
+    }
+
+    let mut results = Vec::new();
+    let mut all_ok = true;
+    for plan in plans {
+        match registry.execute_plan(plan, config, config.allow_elevation).await {
+            Ok(res) => {
+                if !res.success {
+                    all_ok = false;
+                }
+                if !json_mode {
+                    crate::output::print_result_human(&res);
+                }
+                results.push(res);
+            }
+            Err(err) => {
+                all_ok = false;
+                if !json_mode {
+                    eprintln!("error: {err}");
+                }
+            }
+        }
+    }
+    if json_mode {
+        print_json_ok(serde_json::json!({ "ok": all_ok, "results": results }), warnings);
+    }
+    if all_ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+pub async fn run_setup_command(
+    source: &str,
+    dry_run: bool,
+    json_mode: bool,
+    ndjson: bool,
+    yes: bool,
+    config: &BlazyConfig,
+    warnings: Vec<String>,
+    registry: &ProviderRegistry,
+) -> ExitCode {
+    let manifest_path = if std::path::Path::new(source).exists() {
+        source.to_string()
+    } else {
+        let dest = std::env::temp_dir().join(format!("blazy_setup_{}.toml", std::process::id()));
+        let dest_str = dest.to_string_lossy().to_string();
+        let rc = run_cloud_command(
+            crate::cli::CloudAction::Pull {
+                id: source.to_string(),
+                file: dest_str.clone(),
+            },
+            json_mode,
+            config,
+            vec![],
+        )
+        .await;
+        if rc != ExitCode::SUCCESS {
+            return rc;
+        }
+        dest_str
+    };
+
+    run_sync(
+        &manifest_path,
+        dry_run,
+        false,
+        json_mode,
+        ndjson,
+        yes,
+        config,
+        warnings,
+        registry,
+    )
+    .await
+}

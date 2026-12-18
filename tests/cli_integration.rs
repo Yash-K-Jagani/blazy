@@ -284,3 +284,24 @@ fn cli_lang_setup_dry_run_and_migrate_json() {
     assert_eq!(mig_json["ok"], true);
     assert_eq!(mig_json["data"]["mapped_count"], 2);
 }
+
+#[test]
+fn cli_ask_dry_run_and_shell_hook_work() {
+    let ask = Command::new(blazy_bin())
+        .args(["--json", "ask", "install ripgrep and fd", "--dry-run"])
+        .output()
+        .expect("failed to run blazy ask");
+    assert!(ask.status.success());
+    let json: Value = serde_json::from_slice(&ask.stdout).expect("valid json");
+    assert_eq!(json["ok"], true);
+    let matched = json["data"]["matched_tools"].as_array().unwrap();
+    assert!(matched.iter().any(|v| v == "ripgrep"));
+
+    let hook = Command::new(blazy_bin())
+        .args(["shell-hook", "pwsh"])
+        .output()
+        .expect("failed to run shell-hook");
+    assert!(hook.status.success());
+    let stdout = String::from_utf8_lossy(&hook.stdout);
+    assert!(stdout.contains("blazy env --shell pwsh"));
+}

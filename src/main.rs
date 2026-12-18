@@ -954,7 +954,10 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                         vec!["-fsSL".into(), url.clone(), "-o".into(), dest.display().to_string()],
                     )
                 };
-                match providers::exec::run_command(cmd, &args, config.query_timeout_secs).await {
+                let spinner = output::Spinner::start(!cli.json && !cli.ndjson, "Downloading catalog.json");
+                let dl_res = providers::exec::run_command(cmd, &args, config.query_timeout_secs).await;
+                spinner.finish().await;
+                match dl_res {
                     Ok(out) if out.success() => {
                         if cli.json {
                             print_json_ok(
@@ -1063,6 +1066,32 @@ Write-Output 'Updated User PATH (open a new shell to take effect).'",
                 println!("export PATH=\"{joined}:$PATH\"");
             }
             ExitCode::SUCCESS
+        }
+        Commands::ShellHook { shell } => {
+            match shell {
+                EnvShell::Pwsh => {
+                    println!(
+                        "function prompt {{ if ((Test-Path 'blazy.toml') -or (Test-Path '.venv') -or (Test-Path 'node_modules\\.bin')) {{ blazy env --shell pwsh | Invoke-Expression }}; \"PS $($executionContext.SessionState.Path.CurrentLocation)> \" }}"
+                    );
+                }
+                EnvShell::Bash => {
+                    println!(
+                        "_blazy_hook() {{ if [ -f blazy.toml ] || [ -d .venv ] || [ -d node_modules/.bin ]; then eval \"$(blazy env --shell bash)\"; fi; }}; PROMPT_COMMAND=\"_blazy_hook;$PROMPT_COMMAND\""
+                    );
+                }
+                EnvShell::Zsh => {
+                    println!(
+                        "_blazy_chpwd() {{ if [[ -f blazy.toml || -d .venv || -d node_modules/.bin ]]; then eval \"$(blazy env --shell zsh)\"; fi; }}; autoload -Uz add-zsh-hook && add-zsh-hook chpwd _blazy_chpwd"
+                    );
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Commands::Ask { prompt, dry_run } => {
+            commands::run_ask_command(&prompt, dry_run, cli.json, cli.yes, &config, config_warnings, &registry).await
+        }
+        Commands::Setup { source, dry_run } => {
+            commands::run_setup_command(&source, dry_run, cli.json, cli.ndjson, cli.yes, &config, config_warnings, &registry).await
         }
         Commands::Ui => commands::run_interactive_ui(&config, &registry).await,
         Commands::SelfUpdate { check, dry_run } => {

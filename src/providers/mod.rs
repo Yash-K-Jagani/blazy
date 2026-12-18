@@ -329,6 +329,33 @@ impl ProviderRegistry {
             }
         }
 
+        if filter.is_empty() && !config.custom_providers.is_empty() {
+            for cp in &config.custom_providers {
+                if let Some(tpl) = cp.search.as_deref() {
+                    if let Ok(out) = run_custom_template(cp.executable.as_deref(), tpl, Some(query), config.query_timeout_secs).await {
+                        if out.success() {
+                            for line in out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                                let mut cols = line.split_whitespace();
+                                if let Some(id) = cols.next() {
+                                    let ver = cols.next().map(ToString::to_string);
+                                    let (exact_match, score) = score_match(id, id, query, 60);
+                                    candidates.push(PackageCandidate {
+                                        provider: ProviderId::Github,
+                                        id: id.to_string(),
+                                        name: id.to_string(),
+                                        version: ver,
+                                        description: Some(format!("[custom:{}]", cp.name)),
+                                        exact_match,
+                                        score,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Deduplicate (provider, id) keeping highest-scored entry
         candidates.sort_by(|a, b| {
             b.exact_match
@@ -367,6 +394,28 @@ impl ProviderRegistry {
             }
         }
 
+        if filter.is_empty() && !config.custom_providers.is_empty() {
+            for cp in &config.custom_providers {
+                if let Some(tpl) = cp.list.as_deref() {
+                    if let Ok(out) = run_custom_template(cp.executable.as_deref(), tpl, None, config.query_timeout_secs).await {
+                        if out.success() {
+                            for line in out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                                let mut cols = line.split_whitespace();
+                                if let Some(id) = cols.next() {
+                                    packages.push(InstalledPackage {
+                                        provider: ProviderId::Github,
+                                        id: format!("{}:{}", cp.name, id),
+                                        name: id.to_string(),
+                                        version: cols.next().map(ToString::to_string),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         packages.sort_by(|a, b| {
             a.provider
                 .as_str()
@@ -397,6 +446,29 @@ impl ProviderRegistry {
                 Ok((_, Ok(mut list))) => outdated.append(&mut list),
                 Ok((id, Err(err))) => warnings.push(format!("{id}: {err}")),
                 Err(err) => warnings.push(format!("outdated task failed: {err}")),
+            }
+        }
+
+        if filter.is_empty() && !config.custom_providers.is_empty() {
+            for cp in &config.custom_providers {
+                if let Some(tpl) = cp.outdated.as_deref() {
+                    if let Ok(out) = run_custom_template(cp.executable.as_deref(), tpl, None, config.query_timeout_secs).await {
+                        if out.success() {
+                            for line in out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                                let mut cols = line.split_whitespace();
+                                if let Some(id) = cols.next() {
+                                    outdated.push(OutdatedPackage {
+                                        provider: ProviderId::Github,
+                                        id: format!("{}:{}", cp.name, id),
+                                        name: id.to_string(),
+                                        current_version: cols.next().map(ToString::to_string),
+                                        latest_version: cols.next().map(ToString::to_string),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -793,6 +865,24 @@ fn priority_rank(id: ProviderId, config: &BlazyConfig) -> usize {
         .iter()
         .position(|p| *p == id)
         .unwrap_or(usize::MAX)
+}
+
+async fn run_custom_template(
+    executable: Option<&str>,
+    template: &str,
+    query: Option<&str>,
+    timeout_secs: u64,
+) -> Result<exec::CommandOutput, String> {
+    let rendered = match query {
+        Some(q) => template.replace("{query}", q).replace("{pkg}", q),
+        None => template.to_string(),
+    };
+    let mut parts = rendered.split_whitespace();
+    let cmd_raw = parts.next().ok_or_else(|| "empty custom template".to_string())?;
+    let exe = executable.unwrap_or(cmd_raw);
+    let bin = find_executable(&[exe]).ok_or_else(|| format!("{exe} not found"))?;
+    let args: Vec<String> = parts.map(ToString::to_string).collect();
+    run_command(&bin, &args, timeout_secs).await
 }
 
 fn first_available_priority(statuses: &[ProviderStatus], config: &BlazyConfig) -> Option<ProviderId> {

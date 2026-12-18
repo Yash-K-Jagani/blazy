@@ -93,8 +93,17 @@ Write-Output \"Installed $($asset.name) to $dest\""
                     })
                 } else {
                     let script = format!(
-                        "url=$(curl -fsSL 'https://api.github.com/repos/{repo}/releases/{tag_path}' | grep -oE 'https://[^\"]+linux[^\"]+tar\\.gz' | head -n1); \
-test -n \"$url\" && mkdir -p \"$HOME/.local/bin\" && curl -fsSL \"$url\" | tar -xz -C \"$HOME/.local/bin\""
+                        "rel=$(curl -fsSL 'https://api.github.com/repos/{repo}/releases/{tag_path}'); \
+url=$(printf '%s' \"$rel\" | grep -oE 'https://[^\"]+linux[^\"]+tar\\.gz' | head -n1); \
+sum_url=$(printf '%s' \"$rel\" | grep -oE 'https://[^\"]*(SHA256SUMS|sha256)[^\"]*' | head -n1); \
+test -n \"$url\" || {{ echo 'No matching Linux release asset found' >&2; exit 1; }}; \
+tmp=$(mktemp -d); trap 'rm -rf \"$tmp\"' EXIT; \
+asset=\"$tmp/$(basename \"$url\")\"; curl -fL# \"$url\" -o \"$asset\"; \
+if [ -n \"$sum_url\" ]; then \
+  curl -fsSL \"$sum_url\" -o \"$tmp/SHA256SUMS\"; \
+  (cd \"$tmp\" && grep \"$(basename \"$asset\")\" SHA256SUMS | (sha256sum -c - || shasum -a 256 -c -)); \
+fi; \
+mkdir -p \"$HOME/.local/bin\" && tar -xzf \"$asset\" -C \"$HOME/.local/bin\""
                     );
                     Ok(ExecutionPlan {
                         action,
@@ -106,7 +115,7 @@ test -n \"$url\" && mkdir -p \"$HOME/.local/bin\" && curl -fsSL \"$url\" | tar -
                         custom_provider: None,
                         reversible: false,
                         notes: vec![format!(
-                            "Downloads release tarball from https://github.com/{repo}/releases/{tag_path} into ~/.local/bin (unmanaged, non-reversible)"
+                            "Downloads release tarball from https://github.com/{repo}/releases/{tag_path} into ~/.local/bin, verifies SHA256 if published (unmanaged, non-reversible)"
                         )],
                     })
                 }
