@@ -2,7 +2,7 @@ use crate::model::{
     ActionKind, ExecutionPlan, InstalledPackage, PackageCandidate, PackageTarget,
     ProviderCapabilities, ProviderId,
 };
-use crate::providers::exec::{find_executable, run_command};
+use crate::providers::exec::{find_executable, run_command, strip_ansi};
 use crate::providers::{score_match, Provider};
 use async_trait::async_trait;
 
@@ -179,32 +179,7 @@ impl Provider for UnixProvider {
                 if !out.success() {
                     return Ok(Vec::new());
                 }
-                let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&out.stdout) else {
-                    return Ok(Vec::new());
-                };
-                Ok(map
-                    .into_iter()
-                    .take(15)
-                    .map(|(attr, val)| {
-                        let name = val
-                            .get("pname")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_else(|| attr.rsplit('.').next().unwrap_or(&attr))
-                            .to_string();
-                        let version = val.get("version").and_then(|v| v.as_str()).map(ToString::to_string);
-                        let desc = val.get("description").and_then(|v| v.as_str()).map(ToString::to_string);
-                        let (exact_match, score) = score_match(&name, &name, query, 82);
-                        PackageCandidate {
-                            provider: ProviderId::Nix,
-                            id: name.clone(),
-                            name,
-                            version,
-                            description: desc,
-                            exact_match,
-                            score,
-                        }
-                    })
-                    .collect())
+                Ok(parse_nix_search(&out.stdout, query))
             }
             UnixKind::Mise => Ok(Vec::new()),
             UnixKind::Flatpak => {
@@ -350,20 +325,7 @@ impl Provider for UnixProvider {
                 if !out.success() {
                     return Ok(Vec::new());
                 }
-                Ok(out
-                    .stdout
-                    .lines()
-                    .filter_map(|line| {
-                        let cols: Vec<&str> = line.split_whitespace().collect();
-                        let name = cols.last()?.split('#').last()?;
-                        Some(InstalledPackage {
-                            provider: ProviderId::Nix,
-                            id: name.to_string(),
-                            name: name.to_string(),
-                            version: None,
-                        })
-                    })
-                    .collect())
+                Ok(parse_nix_profile_list(&out.stdout))
             }
             UnixKind::Mise => {
                 let bin = find_executable(&["mise"]).ok_or_else(|| "mise not found".to_string())?;
@@ -735,8 +697,77 @@ pub fn parse_snap_find(stdout: &str, query: &str) -> Vec<PackageCandidate> {
         .collect()
 }
 
+fn parse_nix_search(stdout: &str, query: &str) -> Vec<PackageCandidate> {
+    let clean = strip_ansi(stdout);
+    let Ok(map) =
+        serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(&clean)
+    else {
+        return Vec::new();
+    };
+    map.into_iter()
+        .take(15)
+        .map(|(attr, val)| {
+            let name = val
+                .get("pname")
+                .and_then(|v| v.as_str())
+                .unwrap_or_else(|| attr.rsplit('.').next().unwrap_or(&attr))
+                .to_string();
+            let version = val
+                .get("version")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let description = val
+                .get("description")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string);
+            let (exact_match, score) = score_match(&name, &name, query, 82);
+            PackageCandidate {
+                provider: ProviderId::Nix,
+                id: name.clone(),
+                name,
+                version,
+                description,
+                exact_match,
+                score,
+            }
+        })
+        .collect()
+}
+
+fn parse_nix_profile_list(stdout: &str) -> Vec<InstalledPackage> {
+    let clean = strip_ansi(stdout);
+    let named = clean
+        .lines()
+        .any(|line| line.trim_start().starts_with("Name:"));
+    clean
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let name = if named {
+                line.strip_prefix("Name:")?.split_whitespace().next()?
+            } else {
+                // Older profiles list a flake attribute or an indexed flake reference.
+                let attr = if let Some(attr) = line.strip_prefix("Flake attribute:") {
+                    attr.trim()
+                } else {
+                    let mut fields = line.split_whitespace();
+                    fields.next()?.parse::<usize>().ok()?;
+                    fields.next()?.split_once('#')?.1
+                };
+                attr.rsplit('.').next().filter(|name| !name.is_empty())?
+            };
+            Some(InstalledPackage {
+                provider: ProviderId::Nix,
+                id: name.to_string(),
+                name: name.to_string(),
+                version: None,
+            })
+        })
+        .collect()
+}
+
 pub fn parse_mise_ls(stdout: &str) -> Vec<InstalledPackage> {
-    stdout
+    strip_ansi(stdout)
         .lines()
         .filter_map(|line| {
             let cols: Vec<&str> = line.split_whitespace().collect();
@@ -793,6 +824,75 @@ mod tests {
         assert_eq!(m.len(), 2);
         assert_eq!(m[0].name, "node");
         assert_eq!(m[0].version.as_deref(), Some("22.11.0"));
+    }
+
+    #[test]
+    fn empty_or_invalid_nix_and_mise_output_has_no_packages() {
+        for text in ["", "  \n", "{}", "not-json"] {
+            assert!(parse_nix_search(text, "fd").is_empty());
+        }
+        assert!(parse_nix_profile_list("").is_empty());
+        assert!(parse_mise_ls("").is_empty());
+    }
+
+    #[test]
+    fn nix_search_handles_missing_fields_and_highlighting() {
+        let text = r#"{
+            "legacyPackages.x86_64-linux.fd": {"pname":"fd", "version":"10.2.0", "description":"Find files"},
+            "legacyPackages.x86_64-linux.ripgrep": {}
+        }"#;
+        let results = parse_nix_search(&format!("\x1b[1m{text}\x1b[0m"), "fd");
+        assert_eq!(results.len(), 2);
+        let fd = results.iter().find(|item| item.id == "fd").unwrap();
+        assert_eq!(fd.provider, ProviderId::Nix);
+        assert!(fd.exact_match);
+        assert_eq!(fd.version.as_deref(), Some("10.2.0"));
+        assert_eq!(fd.description.as_deref(), Some("Find files"));
+        let rg = results.iter().find(|item| item.id == "ripgrep").unwrap();
+        assert!(!rg.exact_match);
+        assert_eq!(rg.version, None);
+        assert_eq!(rg.description, None);
+    }
+
+    #[test]
+    fn nix_profile_list_ignores_metadata_and_missing_names() {
+        let text = "\x1b[1mName:\x1b[0m  \x1b[32mfd\x1b[0m\n\
+                    Flake attribute: legacyPackages.x86_64-linux.fd\n\
+                    Original flake URL: flake:nixpkgs\n\
+                    Store paths: /nix/store/abc-fd-10.2.0\n\n\
+                    Name:  \n\
+                    Store paths: /nix/store/missing-name\n\n\
+                    Name: ripgrep\n";
+        let packages = parse_nix_profile_list(text);
+        assert_eq!(packages.len(), 2);
+        assert_eq!(packages[0].provider, ProviderId::Nix);
+        assert_eq!(packages[0].id, "fd");
+        assert_eq!(packages[0].version, None);
+        assert_eq!(packages[1].name, "ripgrep");
+    }
+
+    #[test]
+    fn nix_profile_list_reads_older_flake_references() {
+        for text in [
+            "Index: 0\nFlake attribute: legacyPackages.x86_64-linux.fd\n",
+            "0 flake:nixpkgs#legacyPackages.x86_64-linux.fd github:NixOS/nixpkgs/rev#legacyPackages.x86_64-linux.fd /nix/store/abc-fd\n",
+        ] {
+            let packages = parse_nix_profile_list(text);
+            assert_eq!(packages.len(), 1);
+            assert_eq!(packages[0].name, "fd");
+        }
+    }
+
+    #[test]
+    fn mise_ls_skips_colored_headers_and_rows_without_versions() {
+        let text = "\x1b[1mTool  Version  Source\x1b[0m\n\
+                    \x1b[36mnode\x1b[0m  \x1b[32m22.11.0\x1b[0m  ~/mise.toml\n\
+                    python\n";
+        let packages = parse_mise_ls(text);
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].provider, ProviderId::Mise);
+        assert_eq!(packages[0].id, "node");
+        assert_eq!(packages[0].version.as_deref(), Some("22.11.0"));
     }
 
     #[test]
